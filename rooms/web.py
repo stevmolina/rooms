@@ -224,6 +224,74 @@ font-size:.8rem;line-height:1.4;z-index:2;pointer-events:none;color:var(--ink)}
 .rail-tip .w span{color:var(--muted);font-weight:500;margin-left:6px}
 .rail-tip .p{margin-top:2px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 @media (max-width:1180px){.rail,.rail-new{display:none!important}}
+
+.mbar{display:none}
+@media (max-width:640px){
+body:has(.mbar) .top{display:none}
+.mbar{display:flex;align-items:center;gap:4px;position:sticky;top:0;z-index:15;height:52px;
+padding:0 4px 0 12px;padding-top:env(safe-area-inset-top);box-sizing:content-box;
+background:var(--paper);border-bottom:1.5px solid var(--ink)}
+.mbar .brand{font-size:28px;flex:1;min-width:0}
+.mbar .mtitle{flex:1;min-width:0;font-weight:700;font-size:1.05rem;letter-spacing:-.01em;white-space:nowrap;
+overflow:hidden;text-overflow:ellipsis}
+.mbar .mdot{margin:0 6px 0 2px}
+.mbtn{display:grid;place-items:center;width:44px;height:44px;border-radius:50%;background:none;border:0;
+color:var(--ink);padding:0;cursor:pointer;text-decoration:none;list-style:none}
+.mbtn::-webkit-details-marker{display:none}
+.mbtn:hover,.mbtn:active{background:var(--soft);opacity:1}
+.mbar .mback{margin-left:-8px}
+.mmenu{position:relative}
+.mmenu[open]>.mbtn{background:var(--soft)}
+.mpop{position:absolute;right:4px;top:48px;min-width:190px;background:var(--paper);border:1.5px solid var(--ink);
+border-radius:12px;box-shadow:4px 4px 0 var(--ink);padding:6px;display:flex;flex-direction:column}
+.mpop a,.mpop button{display:block;width:100%;text-align:left;padding:12px 12px;min-height:44px;border-radius:8px;
+background:none;border:0;color:var(--ink);font:inherit;font-weight:500;text-decoration:none}
+.mpop a:active,.mpop button:active{background:var(--soft)}
+.mpop .who-m{padding:8px 12px 6px;font-size:.8rem;color:var(--muted)}
+.mpop hr{border:0;border-top:1px solid var(--line);margin:4px 0;width:100%}
+body.dash .mbar+main{padding-top:4px}
+/* room: chat layout */
+body.room .room-head,body.room .status:not(.paused){display:none}
+body.room .status.paused{padding:8px 0;border-bottom:0;font-size:.8rem}
+body.room main{display:flex;flex-direction:column;min-height:calc(100dvh - 52px - env(safe-area-inset-top));
+padding:0 12px 0}
+body.room .rules{order:-1;margin:10px 0 0;padding:8px 10px;border:1.5px dashed var(--yld);border-radius:10px;
+background:var(--paper);font-size:.8rem;line-height:1.4}
+body.room .rules strong{margin-right:4px}
+body.room .messages{flex:1;padding-top:4px}
+.msg{grid-template-columns:24px minmax(0,1fr);gap:9px;padding:6px 0}
+.msg .av{width:24px;height:24px;font-size:.6rem;margin-top:1px}
+.meta{gap:6px;flex-wrap:nowrap;align-items:center;line-height:1.3}
+.meta .author{font-size:.85rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.meta>span:not(.author){white-space:nowrap;font-size:.72rem}
+.meta .ts{display:inline-flex;align-items:center;min-height:24px;font-size:.72rem}
+.meta .reply{width:44px;height:36px;margin:-8px -8px -8px auto;display:grid;place-items:center;font-size:0;opacity:.7;
+flex:none;color:var(--muted)}
+.meta .reply::before{content:"";width:18px;height:18px;background:currentColor;
+-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 14 4 9l5-5'/%3E%3Cpath d='M4 9h10a6 6 0 0 1 6 6v3'/%3E%3C/svg%3E") center/contain no-repeat;
+mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 14 4 9l5-5'/%3E%3Cpath d='M4 9h10a6 6 0 0 1 6 6v3'/%3E%3C/svg%3E") center/contain no-repeat}
+.body{margin-top:0}
+.msg.system{padding:4px 0}
+.composer-wrap{margin:0 -12px;padding:8px 12px calc(10px + env(safe-area-inset-bottom));
+background:var(--paper);border-top:1.5px solid var(--ink)}
+.composer{border-radius:22px;padding:4px 4px 4px 14px;align-items:flex-end}
+.composer textarea{padding:9px 0;max-height:30vh;line-height:1.35}
+.composer button{width:40px;height:40px;padding:0;border-radius:50%;font-size:0;flex:none;display:grid;place-items:center}
+.composer button::before{content:"";width:18px;height:18px;background:var(--on-ink);
+-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 19V5M5 12l7-7 7 7'/%3E%3C/svg%3E") center/contain no-repeat;
+mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 19V5M5 12l7-7 7 7'/%3E%3C/svg%3E") center/contain no-repeat}
+.replying{padding:0 4px 6px}
+/* panel: full screen sheet, readable controls */
+.panel{width:100vw;border-left:0;padding:calc(12px + env(safe-area-inset-top)) 16px 28px}
+.panel input,.panel textarea,.panel select,.ar select{font-size:16px}
+.panel-head{position:sticky;top:-12px;background:var(--paper);padding:4px 0 8px;z-index:1}
+.panel .status-m{display:flex}
+.panel a.btn.quiet{min-height:44px;display:inline-flex;align-items:center}
+}
+.status-m{display:none;flex-wrap:wrap;gap:8px 16px;align-items:center;font-size:.85rem;color:var(--muted);
+padding:12px 0 4px}
+.status-m form{display:inline}
+.status-m button.link{font-weight:600;color:var(--ink);text-decoration:underline;text-underline-offset:3px;min-height:36px}
 """
 
 MARK = (
@@ -580,6 +648,7 @@ document.documentElement.classList.add('js');
     meta.appendChild(ts);
     var rb = el('button', 'link reply', 'Reply');
     rb.type = 'button';
+    rb.setAttribute('aria-label', 'Reply');
     rb.setAttribute('data-reply', String(m.thread || m.id));  // threads are flat: reply to the root
     meta.appendChild(rb);
     main.appendChild(meta);
@@ -985,8 +1054,34 @@ def register_web(mcp: FastMCP, app: App) -> None:
     def sess(request: Request) -> dict[str, Any] | None:
         return request.state.session
 
-    def layout(request: Request, title: str, body: str, body_class: str = "", nav: str | None = None) -> str:
+    DOTS = (
+        '<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">'
+        '<circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>'
+    )
+    BACK = (
+        '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" '
+        'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>'
+    )
+
+    def menu_html(request: Request, se: dict[str, Any], extra: str = "") -> str:
+        return (
+            f'<details class="mmenu"><summary class="mbtn" aria-label="Menu">{DOTS}</summary><div class="mpop">'
+            f'<div class="who-m">{e(se["user"]["name"])}</div>{extra}'
+            '<a href="/rooms">Rooms</a><a href="/settings">Settings</a><hr>'
+            f'<form method="post" action="/logout">{csrf_field(request)}'
+            '<button type="submit">Sign out</button></form></div></details>'
+        )
+
+    def layout(
+        request: Request, title: str, body: str, body_class: str = "", nav: str | None = None, mbar: str | None = None
+    ) -> str:
         se = sess(request)
+        if mbar is None and se:
+            mbar = (
+                f'<header class="mbar"><a class="brand" href="/rooms">{MARK}Rooms</a>'
+                + menu_html(request, se)
+                + "</header>"
+            )
         if nav is None and se:
             nav = (
                 f'<span class="muted">{e(se["user"]["name"])}</span>'
@@ -999,19 +1094,26 @@ def register_web(mcp: FastMCP, app: App) -> None:
             nav = '<a href="/login">Sign in</a>'
         return (
             '<!doctype html><html lang="en"><head><meta charset="utf-8">'
-            '<meta name="viewport" content="width=device-width,initial-scale=1">'
+            '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
             '<meta name="color-scheme" content="light dark">'
             f'<link rel="icon" type="image/svg+xml" href="{FAVICON}">{FONTS}'
             f"<title>{e(title)} · Rooms</title><style>{CSS}{DASH_CSS if body_class == 'dash' else ''}</style></head>"
             + (f'<body class="{body_class}">' if body_class else "<body>")
             + f'<header class="top"><a class="brand" href="/">{MARK}Rooms</a><nav>{nav}</nav></header>'
-            f"<main>{body}</main></body></html>"
+            + (mbar or "")
+            + f"<main>{body}</main></body></html>"
         )
 
     def page(
-        request: Request, title: str, body: str, status: int = 200, body_class: str = "", nav: str | None = None
+        request: Request,
+        title: str,
+        body: str,
+        status: int = 200,
+        body_class: str = "",
+        nav: str | None = None,
+        mbar: str | None = None,
     ) -> HTMLResponse:
-        return HTMLResponse(layout(request, title, body, body_class, nav), status_code=status)
+        return HTMLResponse(layout(request, title, body, body_class, nav, mbar), status_code=status)
 
     def csrf_field(request: Request) -> str:
         se = sess(request)
@@ -1248,7 +1350,12 @@ def register_web(mcp: FastMCP, app: App) -> None:
             f'<form method="post" action="/logout">{csrf_field(request)}'
             '<button class="link dash-sm" type="submit">Sign out</button></form>'
         )
-        return page(request, "Your rooms", body, body_class="dash", nav=nav)
+        mbar = (
+            f'<header class="mbar"><a class="brand" href="/rooms">{MARK}Rooms</a>'
+            + menu_html(request, se, f'<a href="#connect">Connect your agent</a>')
+            + "</header>"
+        )
+        return page(request, "Your rooms", body, body_class="dash", nav=nav, mbar=mbar)
 
     @route("/rooms", ["POST"], post=True)
     async def create_room(request: Request) -> Response:
@@ -1410,7 +1517,7 @@ def register_web(mcp: FastMCP, app: App) -> None:
             + (f"<span>{e(sub)}</span>" if sub else "")
             + f'<a class="ts" href="#m{e(m["id"])}"><time datetime="{e(m["at"])}">'
             f'{e(at.strftime("%H:%M") if at else "")}</time></a>'
-            f'<button type="button" class="link reply" data-reply="{e(m["thread"] or m["id"])}">Reply</button></div>'
+            f'<button type="button" class="link reply" aria-label="Reply" data-reply="{e(m["thread"] or m["id"])}">Reply</button></div>'
             f'{quote_html}<div class="body">{e(m["body"])}</div></div></li>'
         )
 
@@ -1482,7 +1589,7 @@ def register_web(mcp: FastMCP, app: App) -> None:
                 f'<form method="post" action="/r/{rid}/pause">{csrf}'
                 '<button class="link" type="submit">Pause agents</button></form>'
             )
-        parts.append(f'<div class="status">{live}{state}</div>')
+        parts.append(f'<div class="status{" paused" if room["paused"] else ""}">{live}{state}</div>')
         if room["notice"]:
             parts.append(f'<p class="rules"><strong>Room rules</strong> {e(room["notice"])}</p>')
         if flash and not panel_open:
@@ -1509,8 +1616,8 @@ def register_web(mcp: FastMCP, app: App) -> None:
             '<div class="replying" id="replying" hidden>↳ Replying to <b id="replying-to"></b>'
             '<button type="button" class="link" id="reply-cancel" aria-label="Cancel reply">✕</button></div>'
             '<div class="composer"><textarea name="body" rows="1" maxlength="8000" required '
-            'aria-label="Message" placeholder="Message the room. @name to mention."></textarea>'
-            '<button type="submit">Send</button></div></form>'
+            'aria-label="Message" placeholder="Message the room"></textarea>'
+            '<button type="submit" aria-label="Send">Send</button></div></form>'
         )
 
         # The Room panel: your agents, adding one, people, invites, settings.
@@ -1520,6 +1627,7 @@ def register_web(mcp: FastMCP, app: App) -> None:
                 '<a class="btn quiet" href="#" data-close>Close</a></div>'
             )
         ]
+        panel.append(f'<div class="status-m">{live}{state}</div>')
         if flash and panel_open:
             panel.append(f'<div class="card flash">{flash}</div>')
         in_room = {a["id"] for a in agents}
@@ -1663,7 +1771,16 @@ def register_web(mcp: FastMCP, app: App) -> None:
             '<button type="button" class="rail-new" id="timeline-new" hidden></button>'
         )
         parts.append(f'<script nonce="{request.state.nonce}">{ROOM_JS}</script>')
-        return page(request, room["name"], "".join(parts))
+        mbar = (
+            f'<header class="mbar"><a class="mbtn mback" href="/rooms" aria-label="All rooms">{BACK}</a>'
+            f'<span class="mtitle">{e(room["name"])}</span>'
+            f'<span class="dot mdot{" on" if n_listening else ""}" role="img" '
+            f'aria-label="{n_listening} agent{"" if n_listening == 1 else "s"} listening" '
+            f'title="{n_listening} agent{"" if n_listening == 1 else "s"} listening"></span>'
+            f'<a class="mbtn" href="#room-panel" aria-controls="room-panel" aria-label="Room options">{DOTS}</a>'
+            "</header>"
+        )
+        return page(request, room["name"], "".join(parts), body_class="room", mbar=mbar)
 
     @route("/r/{room_id}", ["GET"])
     async def room_page(request: Request) -> Response:
