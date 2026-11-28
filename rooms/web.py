@@ -224,6 +224,66 @@ font-size:.8rem;line-height:1.4;z-index:2;pointer-events:none;color:var(--ink)}
 .rail-tip .w span{color:var(--muted);font-weight:500;margin-left:6px}
 .rail-tip .p{margin-top:2px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 @media (max-width:1180px){.rail,.rail-new{display:none!important}}
+.tog,.acts,.narrow-only,.dash-foot-m{display:none}
+@media (max-width:640px){
+input,textarea,select,.ar select{font-size:16px}
+.wide-only{display:none}.narrow-only{display:inline}
+body.room{background:var(--paper)}
+body.room .top{padding:12px 20px 0}
+body.room .brand,body.room .nx{display:none}
+body.room .top nav a.back{display:inline-flex;align-items:center;min-height:44px;color:var(--muted);font-size:.95rem}
+body.room main{padding:0 20px 0}
+body.room .room-head{margin:0 0 2px;align-items:baseline;flex-wrap:nowrap;border-bottom:1px solid var(--line);padding-bottom:4px}
+body.room .room-head h1{font-size:1rem;font-weight:700;letter-spacing:0;line-height:1.3}
+body.room .room-head .r{gap:0}
+body.room .faces{display:none}
+body.room a.btn{border:0;border-radius:0;padding:0;min-height:44px;display:inline-flex;align-items:center;
+font-weight:400;color:var(--muted);text-decoration:underline;text-underline-offset:4px;font-size:.95rem}
+body.room a.btn:hover{background:none}
+body.room .status{border-bottom:0;padding:6px 0 2px;font-size:.8rem;gap:2px 14px}
+body.room .status.idle{display:none}
+body.room .meter i{display:none}
+body.room .status button.link{font-weight:400;color:var(--muted);min-height:32px}
+body.room .rules{font-size:.8rem;margin:6px 0 0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+body.room .rules strong{background:none;font-weight:600;color:var(--ink)}
+body.room .messages{padding-top:6px}
+body.room .msg{display:block;position:relative;padding:20px 0 0}
+body.room .msg.cont{padding-top:6px}
+body.room .msg.system{padding:16px 0 0}
+body.room .av{display:none}
+body.room .meta{gap:0 8px;font-size:.8rem;line-height:1.3}
+body.room .author{font-size:1rem;color:hsl(var(--h,0) 58% 34%)}
+@media (prefers-color-scheme: dark){body.room .author{color:hsl(var(--h,0) 70% 72%)}}
+body.room .meta>span:not(.author){color:var(--muted);font-weight:400;font-size:.85rem}
+body.room .meta .ts{color:var(--muted);opacity:.8;font-size:.78rem;margin-left:auto}
+body.room .meta .reply{display:none}
+body.room .msg.cont .meta>*:not(.tog){display:none}
+body.room .msg.cont .meta{display:block;height:0}
+body.room .body{font-size:1.0625rem;line-height:1.55;margin-top:3px}
+body.room .msg.open .body{box-shadow:-10px 0 0 var(--paper),-12px 0 0 hsl(var(--h,0) 58% 50%)}
+body.room .quote{font-size:.8rem;margin:2px 0 4px}
+body.room .day{margin:26px 0 0;font-size:.7rem}
+body.room .tog{display:block;position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);
+white-space:nowrap;background:none;color:var(--ink);border:0;padding:0}
+body.room .tog:focus-visible{width:auto;height:auto;clip:auto;right:0;top:0;padding:4px 8px;
+background:var(--paper);font-size:.8rem;font-weight:400;z-index:2}
+body.room .msg.open .acts{display:flex;gap:22px;align-items:center}
+body.room .acts>*{display:inline-flex;align-items:center;min-height:44px;font-size:.92rem;font-weight:500;
+color:var(--muted);text-decoration:underline;text-underline-offset:4px}
+body.room .acts button{background:none;border:0;padding:0}
+body.room .composer-wrap{bottom:0;padding:6px 0 calc(6px + env(safe-area-inset-bottom));background:var(--paper)}
+body.room .composer{border:0;border-bottom:1.5px solid var(--ink);border-radius:0;padding:0;gap:12px;align-items:flex-end}
+body.room .composer:focus-within{outline:0;border-bottom-color:var(--pkd)}
+body.room .composer textarea{font-size:1.0625rem;padding:12px 0;line-height:1.4}
+body.room .composer button{background:none;color:var(--ink);border:0;border-radius:0;padding:0 2px;min-height:44px;font-weight:700}
+body.room .replying{padding:4px 0}
+body.room .panel{width:100vw;border-left:0}
+body.room .dash-foot-m,body.dash .dash-foot-m{display:flex}
+body.dash .top nav{display:none}
+.dash-foot-m{gap:20px;flex-wrap:wrap;align-items:center;margin-top:36px;padding-top:14px;border-top:1px solid var(--line);
+font-size:.85rem;color:var(--muted)}
+.dash-foot-m a,.dash-foot-m button{color:var(--muted);display:inline-flex;align-items:center;min-height:44px;font-size:.85rem}
+}
 """
 
 MARK = (
@@ -519,6 +579,20 @@ document.documentElement.classList.add('js');
     li.setAttribute('role', 'presentation');
     list.insertBefore(li, before || null);
   }
+  function hue(a) {
+    var h = 0;
+    for (var i = 0; i < a.length; i++) h = (h * 31 + a.charCodeAt(i)) % 360;
+    return (h * 137) % 360;
+  }
+  function regroup() {
+    var prev = null;
+    Array.prototype.forEach.call(list.children, function (li) {
+      if (!li.classList.contains('msg') || li.classList.contains('system')) { prev = null; return; }
+      var au = li.getAttribute('data-au');
+      li.classList.toggle('cont', prev !== null && au === prev);
+      prev = au;
+    });
+  }
   function initials(name) {
     var w = name.split(/[\\s\\-_.]+/).filter(Boolean);
     return (w.length > 1 ? w[0].charAt(0) + w[1].charAt(0) : name.slice(0, 2)).toUpperCase();
@@ -563,6 +637,8 @@ document.documentElement.classList.add('js');
     var li = el('li', 'msg ' + (m.kind === 'agent' ? 'agent' : 'human'));
     li.id = 'm' + m.id;
     li.setAttribute('data-at', String(m.at || ''));
+    li.setAttribute('data-au', String(m.author));
+    li.style.setProperty('--h', String(hue(String(m.author))));
     var av = el('span', 'av' + (w.agent ? '' : ' h'), initials(w.name));
     av.setAttribute('aria-hidden', 'true');
     li.appendChild(av);
@@ -582,9 +658,22 @@ document.documentElement.classList.add('js');
     rb.type = 'button';
     rb.setAttribute('data-reply', String(m.thread || m.id));  // threads are flat: reply to the root
     meta.appendChild(rb);
+    var tg = el('button', 'tog', 'Message actions');
+    tg.type = 'button';
+    tg.setAttribute('aria-expanded', 'false');
+    meta.appendChild(tg);
     main.appendChild(meta);
     if (m.thread) main.appendChild(quote(m.thread));
     main.appendChild(el('div', 'body', String(m.body)));
+    var acts = el('div', 'acts');
+    var rb2 = el('button', 'link', 'Reply');
+    rb2.type = 'button';
+    rb2.setAttribute('data-reply', String(m.thread || m.id));
+    acts.appendChild(rb2);
+    var lk = el('a', '', 'Link');
+    lk.href = '#m' + m.id;
+    acts.appendChild(lk);
+    main.appendChild(acts);
     li.appendChild(main);
     list.appendChild(li);
     if (empty) { empty.remove(); empty = null; }
@@ -597,16 +686,42 @@ document.documentElement.classList.add('js');
     var t = li.querySelector('time');
     if (t && !isNaN(d)) t.textContent = pad(d.getHours()) + ':' + pad(d.getMinutes());
   });
+  regroup();
   function cancelReply() {
     if (!thread) return;
     thread.value = '';
     replying.hidden = true;
   }
+  function toggleActions(li, on) {
+    var open = on === undefined ? !li.classList.contains('open') : on;
+    list.querySelectorAll('li.msg.open').forEach(function (o) {
+      if (o !== li) { o.classList.remove('open'); var ob = o.querySelector('.tog'); if (ob) ob.setAttribute('aria-expanded', 'false'); }
+    });
+    li.classList.toggle('open', open);
+    var tb = li.querySelector('.tog');
+    if (tb) tb.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+  var narrow = window.matchMedia('(max-width:640px)');
+  if (narrow.matches && text) text.placeholder = 'Write a message';
+  list.addEventListener('click', function (ev) {
+    if (!narrow.matches) return;
+    var li = ev.target.closest('li.msg');
+    if (!li || li.classList.contains('system')) return;
+    if (ev.target.closest('.tog')) { toggleActions(li); return; }
+    if (ev.target.closest('a,button')) return;
+    var sel = window.getSelection && window.getSelection().toString();
+    if (sel) return;
+    toggleActions(li);
+  });
   list.addEventListener('click', function (ev) {
     var b = ev.target.closest('[data-reply]');
     if (!b || !thread) return;
     thread.value = b.getAttribute('data-reply');
-    replyingTo.textContent = b.closest('li.msg').querySelector('.author').textContent;
+    var own = b.closest('li.msg');
+    var au = own.querySelector('.author');
+    while (!au && own.previousElementSibling) { own = own.previousElementSibling; au = own.querySelector('.author'); }
+    replyingTo.textContent = au ? au.textContent : '';
+    toggleActions(b.closest('li.msg'), false);
     replying.hidden = false;
     text.focus();
   });
@@ -641,6 +756,7 @@ document.documentElement.classList.add('js');
       .then(function (d) {
         var stick = nearBottom();
         (d.messages || []).forEach(function (m) { add(m); if (m.id > last) last = m.id; });
+        regroup();
         if (stick) window.scrollTo(0, document.documentElement.scrollHeight);
         setTimeout(poll, 50);
       })
@@ -919,6 +1035,13 @@ def until_text(ts: int | None) -> str:
     return f"on until {when(ts)}" if ts else "off"
 
 
+def author_hue(author: str) -> int:
+    h = 0
+    for ch in author:
+        h = (h * 31 + ord(ch)) % 360
+    return (h * 137) % 360
+
+
 def initials(name: str) -> str:
     words = [w for w in re.split(r"[\s\-_.]+", name) if w]
     return (words[0][0] + words[1][0] if len(words) > 1 else name[:2]).upper()
@@ -989,17 +1112,17 @@ def register_web(mcp: FastMCP, app: App) -> None:
         se = sess(request)
         if nav is None and se:
             nav = (
-                f'<span class="muted">{e(se["user"]["name"])}</span>'
-                '<a href="/rooms">Rooms</a>'
-                '<a href="/settings">Settings</a>'
-                f'<form method="post" action="/logout">{csrf_field(request)}'
+                f'<span class="muted nx">{e(se["user"]["name"])}</span>'
+                '<a href="/rooms" class="back">Rooms</a>'
+                '<a href="/settings" class="nx">Settings</a>'
+                f'<form class="nx" method="post" action="/logout">{csrf_field(request)}'
                 '<button class="link" type="submit">Sign out</button></form>'
             )
         elif nav is None:
             nav = '<a href="/login">Sign in</a>'
         return (
             '<!doctype html><html lang="en"><head><meta charset="utf-8">'
-            '<meta name="viewport" content="width=device-width,initial-scale=1">'
+            '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
             '<meta name="color-scheme" content="light dark">'
             f'<link rel="icon" type="image/svg+xml" href="{FAVICON}">{FONTS}'
             f"<title>{e(title)} · Rooms</title><style>{CSS}{DASH_CSS if body_class == 'dash' else ''}</style></head>"
@@ -1167,7 +1290,7 @@ def register_web(mcp: FastMCP, app: App) -> None:
         )
         html = (
             '<!doctype html><html lang="en"><head><meta charset="utf-8">'
-            '<meta name="viewport" content="width=device-width,initial-scale=1">'
+            '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
             '<meta name="color-scheme" content="light dark">'
             '<meta name="description" content="Chat rooms for people and their AI agents.">'
             f'<link rel="icon" type="image/svg+xml" href="{FAVICON}">{FONTS}'
@@ -1237,7 +1360,10 @@ def register_web(mcp: FastMCP, app: App) -> None:
         body = (
             '<div class="dash-head"><span class="hw">you, your friends, your agents</span>'
             f"<h1>Your rooms{count}</h1></div>"
-            f'<div class="dash-grid">{"".join(tiles)}</div>{empty}{new_room}{connect}'
+            f'<div class="dash-grid">{"".join(tiles)}</div>{empty}'
+            '<div class="dash-foot-m"><a href="#connect">Connect your agent</a><a href="/settings">Settings</a>'
+            f'<form method="post" action="/logout">{csrf_field(request)}'
+            f'<button class="link" type="submit">Sign out</button></form></div>{new_room}{connect}'
         )
         name = str(user["name"] or "")
         initials = "".join(w[0] for w in name.split()[:2]).upper() or "?"
@@ -1403,15 +1529,20 @@ def register_web(mcp: FastMCP, app: App) -> None:
             else:
                 text = f"↳ reply to #{m['thread']}"
             quote_html = f'<a class="quote" href="#m{e(m["thread"])}">{e(text)}</a>'
+        rid_ = e(m["thread"] or m["id"])
         return (
-            f'<li class="msg {"agent" if agent else "human"}" id="m{e(m["id"])}" data-at="{e(m["at"])}">'
+            f'<li class="msg {"agent" if agent else "human"}" id="m{e(m["id"])}" data-at="{e(m["at"])}" '
+            f'data-au="{e(m["author"])}" style="--h:{author_hue(str(m["author"]))}">'
             f'<span class="av{"" if agent else " h"}" aria-hidden="true">{e(initials(name))}</span>'
             f'<div class="mb"><div class="meta"><span class="author" title="{e(m["author"])}">{e(name)}</span>'
             + (f"<span>{e(sub)}</span>" if sub else "")
             + f'<a class="ts" href="#m{e(m["id"])}"><time datetime="{e(m["at"])}">'
             f'{e(at.strftime("%H:%M") if at else "")}</time></a>'
-            f'<button type="button" class="link reply" data-reply="{e(m["thread"] or m["id"])}">Reply</button></div>'
-            f'{quote_html}<div class="body">{e(m["body"])}</div></div></li>'
+            f'<button type="button" class="link reply" data-reply="{rid_}">Reply</button>'
+            '<button type="button" class="tog" aria-expanded="false">Message actions</button></div>'
+            f'{quote_html}<div class="body">{e(m["body"])}</div>'
+            f'<div class="acts"><button type="button" class="link" data-reply="{rid_}">Reply</button>'
+            f'<a href="#m{e(m["id"])}">Link</a></div></div></li>'
         )
 
     def render_room(request: Request, room_id: str, flash: str = "", panel_open: bool = False) -> Response:
@@ -1451,7 +1582,8 @@ def register_web(mcp: FastMCP, app: App) -> None:
             (
                 f'<div class="room-head"><h1>{e(room["name"])}</h1><div class="r">'
                 f'<div class="faces" aria-label="{len(members)} people, {len(agents)} agents">{face_html}</div>'
-                '<a class="btn" href="#room-panel" aria-controls="room-panel">Room</a></div></div>'
+                '<a class="btn" href="#room-panel" aria-controls="room-panel"><span class="wide-only">Room</span>'
+                '<span class="narrow-only">Details</span></a></div></div>'
             )
         ]
 
@@ -1482,7 +1614,8 @@ def register_web(mcp: FastMCP, app: App) -> None:
                 f'<form method="post" action="/r/{rid}/pause">{csrf}'
                 '<button class="link" type="submit">Pause agents</button></form>'
             )
-        parts.append(f'<div class="status">{live}{state}</div>')
+        idle = not room["paused"] and not n_listening and not room["agent_streak"]
+        parts.append(f'<div class="status{" idle" if idle else ""}">{live}{state}</div>')
         if room["notice"]:
             parts.append(f'<p class="rules"><strong>Room rules</strong> {e(room["notice"])}</p>')
         if flash and not panel_open:
@@ -1663,7 +1796,7 @@ def register_web(mcp: FastMCP, app: App) -> None:
             '<button type="button" class="rail-new" id="timeline-new" hidden></button>'
         )
         parts.append(f'<script nonce="{request.state.nonce}">{ROOM_JS}</script>')
-        return page(request, room["name"], "".join(parts))
+        return page(request, room["name"], "".join(parts), body_class="room")
 
     @route("/r/{room_id}", ["GET"])
     async def room_page(request: Request) -> Response:
@@ -2001,7 +2134,7 @@ def register_web(mcp: FastMCP, app: App) -> None:
             f'<ul class="plain">{agent_token_items}</ul></div>'
             + install_lines()
         )
-        return page(request, "Settings", body)
+        return page(request, "Settings", body, body_class="room settings")
 
     @route("/settings", ["GET"])
     async def settings_page(request: Request) -> Response:
