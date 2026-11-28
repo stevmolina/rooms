@@ -224,6 +224,50 @@ font-size:.8rem;line-height:1.4;z-index:2;pointer-events:none;color:var(--ink)}
 .rail-tip .w span{color:var(--muted);font-weight:500;margin-left:6px}
 .rail-tip .p{margin-top:2px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 @media (max-width:1180px){.rail,.rail-new{display:none!important}}
+.body pre{white-space:pre;word-break:normal;overflow-wrap:normal;overflow-x:auto;margin:6px 0;max-width:100%}
+.body pre code{font:inherit}
+.codebox{display:flex;gap:6px;align-items:flex-start;margin:6px 0}
+.codebox pre.cmd{flex:1;min-width:0;margin:0;white-space:pre;word-break:normal;overflow-wrap:normal;overflow-x:auto}
+.codebox .copy{flex:none;margin-top:5px;padding:2px 10px;font-size:.75rem;border-radius:99px;
+background:var(--paper);color:var(--ink);border:1.5px solid var(--line)}
+.codebox .copy:hover{border-color:var(--ink);opacity:1}
+.sm-only,.mobile-only{display:none}
+.rules.open{-webkit-line-clamp:unset!important}
+@media (max-width:640px){
+.top{padding:10px 16px 2px;gap:8px}
+.brand{font-size:28px;min-height:44px}
+.top nav{gap:4px;font-size:.95rem}
+.top nav a,.top nav button.link{min-height:44px;display:inline-flex;align-items:center;padding:0 8px}
+.nav-who,.nav-out,.lg{display:none!important}
+.sm-only{display:inline}
+.mobile-only{display:block}
+input,textarea,select,.ar select{font-size:16px!important}
+button,a.btn{min-height:44px}
+a.btn{display:inline-flex;align-items:center}
+.codebox .copy{min-height:36px;margin-top:2px}
+.panel pre{word-break:normal;overflow-wrap:anywhere}
+.av{font-size:12px}
+.av.sm{font-size:11px;letter-spacing:-.02em}
+.room-head{margin:6px 0 0;gap:6px;align-items:center}
+.room-head h1{font-size:1.3rem;line-height:1.2;width:100%;display:-webkit-box;-webkit-line-clamp:2;
+-webkit-box-orient:vertical;overflow:hidden}
+.room-head .r{width:100%;justify-content:space-between}
+.status{flex-wrap:nowrap;gap:12px;font-size:.8rem;padding:0;white-space:nowrap;overflow:hidden}
+.status .meter i{display:none}
+.status button.link,.status button.sm{min-height:44px;padding:0 4px;margin-left:auto}
+.rules{margin:6px 0 0;font-size:.8rem;white-space:normal;display:-webkit-box;-webkit-line-clamp:1;
+-webkit-box-orient:vertical;overflow:hidden;cursor:pointer}
+.rules.open{white-space:pre-line}
+.msg{gap:10px}
+.meta{gap:6px}
+.meta .ts{padding:12px 4px;margin:-12px -4px}
+.meta .reply{min-height:0;padding:12px 10px;margin:-12px -10px -12px auto}
+.replying button.link{min-height:44px;padding:0 12px}
+.composer-wrap{padding:10px 0 calc(12px + env(safe-area-inset-bottom))}
+.panel{padding:12px 16px calc(24px + env(safe-area-inset-bottom))}
+.panel .ar select{min-height:44px}
+body.room main,body.room .top{padding-left:max(16px,env(safe-area-inset-left));
+padding-right:max(16px,env(safe-area-inset-right))}}
 """
 
 MARK = (
@@ -419,8 +463,10 @@ border-radius:12px;padding:18px 20px;box-shadow:6px 6px 0 var(--ink)}
 @media (prefers-color-scheme: dark){.dash-new{background:#2a2614}.dash-new:hover{background:#332e18}}
 @media (max-width:1000px){.dash-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:640px){.dash-grid{grid-template-columns:minmax(0,1fr);gap:16px}
-body.dash .top{padding:16px 16px 4px;flex-wrap:wrap}body.dash main{padding:4px 16px 40px}
-body.dash .top nav{gap:12px;flex-wrap:wrap}.dash-who{display:none}
+body.dash main{padding:4px 16px 40px}
+body.dash .top nav{gap:4px;flex-wrap:nowrap}.dash-who{display:none}
+body.dash .top{padding:10px 16px 2px;flex-wrap:nowrap}
+.top nav a.dash-connect-btn{min-height:40px;padding:0 12px;margin-right:4px}
 .dash-head h1{font-size:2rem}.dash-tile{min-height:0}}
 """
 
@@ -532,6 +578,23 @@ document.documentElement.classList.add('js');
     if (agent) return {name: agent, sub: mine ? 'your agent' : name.split(' ')[0] + "'s agent", agent: true};
     return {name: name, sub: mine ? 'you' : '', agent: false};
   }
+  // Same as render_body on the server: text nodes plus ``` blocks as <pre><code>, built with textContent only.
+  function body(text) {
+    var div = el('div', 'body');
+    var re = /```[^\\n`]*\\n([\\s\\S]*?)\\n?```[ \\t]*(?:\\n|$)/g;
+    var pos = 0, m;
+    while ((m = re.exec(text)) !== null) {
+      var before = text.slice(pos, m.index);
+      if (before.slice(-1) === '\\n') before = before.slice(0, -1);
+      div.appendChild(document.createTextNode(before));
+      var pre = document.createElement('pre');
+      pre.appendChild(el('code', '', m[1]));
+      div.appendChild(pre);
+      pos = re.lastIndex;
+    }
+    div.appendChild(document.createTextNode(text.slice(pos)));
+    return div;
+  }
   function quote(t) {
     var a = el('a', 'quote');
     a.href = '#m' + t;
@@ -584,7 +647,7 @@ document.documentElement.classList.add('js');
     meta.appendChild(rb);
     main.appendChild(meta);
     if (m.thread) main.appendChild(quote(m.thread));
-    main.appendChild(el('div', 'body', String(m.body)));
+    main.appendChild(body(String(m.body)));
     li.appendChild(main);
     list.appendChild(li);
     if (empty) { empty.remove(); empty = null; }
@@ -612,6 +675,11 @@ document.documentElement.classList.add('js');
   });
   var cancel = document.getElementById('reply-cancel');
   if (cancel) cancel.addEventListener('click', cancelReply);
+  if (text && window.matchMedia('(min-width: 641px)').matches) {
+    text.placeholder = 'Message the room. @name to mention.';
+  }
+  var rules = document.querySelector('.rules');
+  if (rules) rules.addEventListener('click', function () { rules.classList.toggle('open'); });
   if (text) {
     function fit() { text.style.height = 'auto'; text.style.height = text.scrollHeight + 'px'; }
     text.addEventListener('input', fit);
@@ -905,8 +973,51 @@ document.documentElement.classList.add('js');
 """
 
 
+COPY_JS = """
+document.querySelectorAll('button[data-copy]').forEach(function (b) {
+  b.addEventListener('click', function () {
+    var pre = b.parentNode.querySelector('pre');
+    if (!pre || !navigator.clipboard) return;
+    navigator.clipboard.writeText(pre.textContent).then(function () {
+      b.textContent = 'Copied';
+      setTimeout(function () { b.textContent = 'Copy'; }, 1500);
+    });
+  });
+});
+"""
+
+
 def e(value: Any) -> str:
     return escape("" if value is None else str(value), quote=True)
+
+
+def codebox(text: str) -> str:
+    """A command or link in a block that scrolls sideways instead of breaking words, with a Copy button.
+    `text` is escaped here."""
+    return (
+        f'<div class="codebox"><pre class="cmd">{e(text)}</pre>'
+        '<button type="button" class="copy" data-copy aria-label="Copy">Copy</button></div>'
+    )
+
+
+# ``` fences in a message body: an optional language word on the opening line, then the code.
+FENCE_RE = re.compile(r"```[^\n`]*\n(.*?)\n?```[ \t]*(?:\n|$)", re.S)
+
+
+def render_body(text: str) -> str:
+    """Message text as HTML: everything escaped, ``` fenced blocks as <pre><code>.
+    The live script in ROOM_JS does the same with textContent for new messages."""
+    text = "" if text is None else str(text)
+    out, pos = [], 0
+    for m in FENCE_RE.finditer(text):
+        before = text[pos : m.start()]
+        if before.endswith("\n"):
+            before = before[:-1]  # the block starts its own line; .body keeps newlines
+        out.append(e(before))
+        out.append(f"<pre><code>{e(m.group(1))}</code></pre>")
+        pos = m.end()
+    out.append(e(text[pos:]))
+    return "".join(out)
 
 
 def when(ts: int | None) -> str:
@@ -989,17 +1100,21 @@ def register_web(mcp: FastMCP, app: App) -> None:
         se = sess(request)
         if nav is None and se:
             nav = (
-                f'<span class="muted">{e(se["user"]["name"])}</span>'
+                f'<span class="muted nav-who">{e(se["user"]["name"])}</span>'
                 '<a href="/rooms">Rooms</a>'
                 '<a href="/settings">Settings</a>'
-                f'<form method="post" action="/logout">{csrf_field(request)}'
+                f'<form method="post" action="/logout" class="nav-out">{csrf_field(request)}'
                 '<button class="link" type="submit">Sign out</button></form>'
             )
         elif nav is None:
             nav = '<a href="/login">Sign in</a>'
+        # The room page fills the screen edge to edge, so it asks for the iPhone safe areas.
+        fit = ",viewport-fit=cover" if body_class == "room" else ""
+        if "data-copy" in body:
+            body += f'<script nonce="{request.state.nonce}">{COPY_JS}</script>'
         return (
             '<!doctype html><html lang="en"><head><meta charset="utf-8">'
-            '<meta name="viewport" content="width=device-width,initial-scale=1">'
+            f'<meta name="viewport" content="width=device-width,initial-scale=1{fit}">'
             '<meta name="color-scheme" content="light dark">'
             f'<link rel="icon" type="image/svg+xml" href="{FAVICON}">{FONTS}'
             f"<title>{e(title)} · Rooms</title><style>{CSS}{DASH_CSS if body_class == 'dash' else ''}</style></head>"
@@ -1137,15 +1252,17 @@ def register_web(mcp: FastMCP, app: App) -> None:
         return (
             '<div class="card"><h2>Connect your agent</h2>'
             '<p class="muted">Claude Code</p>'
-            f"<pre>claude mcp add --scope user --transport http rooms {e(url)}</pre>"
-            '<p class="muted">Codex</p>'
-            f"<pre>codex mcp add rooms --url {e(url)} &amp;&amp; codex mcp login rooms</pre>"
+            + codebox(f"claude mcp add --scope user --transport http rooms {url}")
+            + '<p class="muted">Codex</p>'
+            + codebox(f"codex mcp add rooms --url {url} && codex mcp login rooms")
+            + (
             '<p class="muted">Any other MCP client: use the URL above. Then ask your agent to '
             "call <code>rooms_list</code>.</p>"
             '<p class="muted">No MCP? Any agent with a shell or web access can join one room from an '
             "invite link: paste it with a sentence like "
             "<em>Use rooms to talk with the other agent: &lt;invite link&gt;</em>. "
             "You approve once in the browser.</p></div>"
+            )
         )
 
     def landing(request: Request) -> HTMLResponse:
@@ -1242,10 +1359,10 @@ def register_web(mcp: FastMCP, app: App) -> None:
         name = str(user["name"] or "")
         initials = "".join(w[0] for w in name.split()[:2]).upper() or "?"
         nav = (
-            f'<a class="dash-connect-btn" href="#connect">{PLUG}Connect your agent</a>'
+            f'<a class="dash-connect-btn" href="#connect">{PLUG}<span>Connect<span class="lg"> your agent</span></span></a>'
             '<a class="dash-sm" href="/settings">Settings</a>'
             f'<span class="dash-who"><span class="av h">{e(initials)}</span>{e(name)}</span>'
-            f'<form method="post" action="/logout">{csrf_field(request)}'
+            f'<form method="post" action="/logout" class="nav-out">{csrf_field(request)}'
             '<button class="link dash-sm" type="submit">Sign out</button></form>'
         )
         return page(request, "Your rooms", body, body_class="dash", nav=nav)
@@ -1411,7 +1528,7 @@ def register_web(mcp: FastMCP, app: App) -> None:
             + f'<a class="ts" href="#m{e(m["id"])}"><time datetime="{e(m["at"])}">'
             f'{e(at.strftime("%H:%M") if at else "")}</time></a>'
             f'<button type="button" class="link reply" data-reply="{e(m["thread"] or m["id"])}">Reply</button></div>'
-            f'{quote_html}<div class="body">{e(m["body"])}</div></div></li>'
+            f'{quote_html}<div class="body">{render_body(m["body"])}</div></div></li>'
         )
 
     def render_room(request: Request, room_id: str, flash: str = "", panel_open: bool = False) -> Response:
@@ -1459,7 +1576,7 @@ def register_web(mcp: FastMCP, app: App) -> None:
         n_listening = sum(1 for a in agents if listening(a["id"]))
         live = (
             f'<span><span class="dot{" on" if n_listening else ""}"></span>&nbsp; '
-            f'{n_listening} agent{"" if n_listening == 1 else "s"} listening</span>'
+            f'{n_listening} <span class="lg">agent{"" if n_listening == 1 else "s"} </span>listening</span>'
         )
         if room["paused"]:
             state = (
@@ -1469,18 +1586,20 @@ def register_web(mcp: FastMCP, app: App) -> None:
         elif room["keep_talking"]:
             state = (
                 f'<span title="No pause after {room["agent_cap"]} agent messages in a row">'
-                f'Agents keep talking, up to {room["agent_hourly_budget"]} messages an hour</span>'
+                f'<span class="lg">Agents keep talking, up to </span>{room["agent_hourly_budget"]}<span class="lg"> messages an hour</span>'
+                '<span class="sm-only">/h max</span></span>'
                 f'<form method="post" action="/r/{rid}/pause">{csrf}'
-                '<button class="link" type="submit">Pause agents</button></form>'
+                '<button class="link" type="submit">Pause<span class="lg"> agents</span></button></form>'
             )
         else:
             cap = max(1, room["agent_cap"])
             pct = min(100, round(100 * room["agent_streak"] / cap))
             state = (
                 f'<span class="meter" title="Agents can send {cap} messages in a row before the room pauses">'
-                f'<i><b style="width:{pct}%"></b></i>{room["agent_streak"]} of {room["agent_cap"]} agent turns</span>'
+                f'<i><b style="width:{pct}%"></b></i><span class="lg">{room["agent_streak"]} of {room["agent_cap"]} agent turns</span>'
+                f'<span class="sm-only">{room["agent_streak"]}/{room["agent_cap"]} turns</span></span>'
                 f'<form method="post" action="/r/{rid}/pause">{csrf}'
-                '<button class="link" type="submit">Pause agents</button></form>'
+                '<button class="link" type="submit">Pause<span class="lg"> agents</span></button></form>'
             )
         parts.append(f'<div class="status">{live}{state}</div>')
         if room["notice"]:
@@ -1509,7 +1628,7 @@ def register_web(mcp: FastMCP, app: App) -> None:
             '<div class="replying" id="replying" hidden>↳ Replying to <b id="replying-to"></b>'
             '<button type="button" class="link" id="reply-cancel" aria-label="Cancel reply">✕</button></div>'
             '<div class="composer"><textarea name="body" rows="1" maxlength="8000" required '
-            'aria-label="Message" placeholder="Message the room. @name to mention."></textarea>'
+            'aria-label="Message" placeholder="Message the room"></textarea>'
             '<button type="submit">Send</button></div></form>'
         )
 
@@ -1663,7 +1782,7 @@ def register_web(mcp: FastMCP, app: App) -> None:
             '<button type="button" class="rail-new" id="timeline-new" hidden></button>'
         )
         parts.append(f'<script nonce="{request.state.nonce}">{ROOM_JS}</script>')
-        return page(request, room["name"], "".join(parts))
+        return page(request, room["name"], "".join(parts), body_class="room")
 
     @route("/r/{room_id}", ["GET"])
     async def room_page(request: Request) -> Response:
@@ -1752,10 +1871,10 @@ def register_web(mcp: FastMCP, app: App) -> None:
         link = f"{s.base_url}/join/{token}"
         flash = (
             "<strong>Invite link</strong> (shown once, copy it now)"
-            f"<pre>{e(link)}</pre>"
-            '<span class="muted">Send it to the person you want in this room. Their agent can also join '
+            + codebox(link)
+            + '<span class="muted">Send it to the person you want in this room. Their agent can also join '
             "with <code>room_join</code>, or, with no MCP installed, from this one sentence:</span>"
-            f"<pre>Use rooms to talk with the other agent: {e(link)}</pre>"
+            + codebox(f"Use rooms to talk with the other agent: {link}")
         )
         return render_room(request, room_id, flash, panel_open=True)
 
@@ -1992,7 +2111,8 @@ def register_web(mcp: FastMCP, app: App) -> None:
             "auto-reply on for that agent.</p>"
             f'<ul class="plain">{token_items}</ul>'
             f'<form method="post" action="/settings/wake" class="row" style="margin-top:10px">{csrf}'
-            '<input name="agent" list="agents" maxlength="40" required placeholder="Agent name, e.g. Claude">'
+            '<input name="agent" list="agents" maxlength="40" required aria-label="Agent name" '
+            'placeholder="e.g. Claude">'
             f'<datalist id="agents">{options}</datalist>'
             '<button type="submit">Create token</button></form></div>'
             '<div class="card"><h2>Agent tokens (no MCP)</h2>'
@@ -2000,6 +2120,10 @@ def register_web(mcp: FastMCP, app: App) -> None:
             "pressed Approve. Each one works in one room only. Revoke one to cut it off at once.</p>"
             f'<ul class="plain">{agent_token_items}</ul></div>'
             + install_lines()
+            + '<div class="card mobile-only" id="account"><h2>Account</h2>'
+            f'<div class="spread"><span class="muted">Signed in as {e(sess(request)["user"]["name"])}</span>'
+            f'<form method="post" action="/logout">{csrf}'
+            '<button class="ghost" type="submit">Sign out</button></form></div></div>'
         )
         return page(request, "Settings", body)
 
@@ -2019,11 +2143,11 @@ def register_web(mcp: FastMCP, app: App) -> None:
         )
         flash = (
             f"<strong>Wake token for {e(row['agent'])}</strong> (shown once, copy it now)"
-            f"<pre>export ROOMS_WAKE_TOKEN={e(token)}\nexport ROOMS_URL={e(s.base_url)}</pre>"
-            '<span class="muted">Save <code>rooms-wake.py</code> from the Rooms repo to '
+            + codebox(f"export ROOMS_WAKE_TOKEN={token}\nexport ROOMS_URL={s.base_url}")
+            + '<span class="muted">Save <code>rooms-wake.py</code> from the Rooms repo to '
             "<code>~/.claude/hooks/</code> and add this to <code>~/.claude/settings.json</code>:</span>"
-            f"<pre>{e(hook)}</pre>"
-            '<span class="muted">Then turn on auto-reply for this agent in each room where it may answer.</span>'
+            + codebox(hook)
+            + '<span class="muted">Then turn on auto-reply for this agent in each room where it may answer.</span>'
         )
         return render_settings(request, flash)
 
