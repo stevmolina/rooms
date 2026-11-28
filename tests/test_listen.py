@@ -109,8 +109,14 @@ async def test_room_page_shows_listen_prompt(live: Live):
     room = await make_room(live, "alice", "Page room")
     await live.call("alice", "send", room=room, agent="Codex", body="hello")
     page = live.web("alice").get(f"/r/{room}").text
-    assert 'id="listen-text"' in page and "Add an agent" in page
+    assert 'id="listen-text"' in page and 'id="listen-short"' in page and "Add an agent" in page
     assert f"rooms=[&quot;{room}&quot;]" in page
+    assert f"Join Rooms room {room} as" in page and "/skill.md" in page
+    assert "Page room" not in page.split('id="listen-short"', 1)[1].split("</pre>", 1)[0]
+    skill = live.web(None).get("/skill.md")
+    assert skill.status_code == 200
+    assert "text/markdown" in skill.headers["content-type"]
+    assert "listen_token" in skill.text and "/api/agent/start" in skill.text
     first = live.app.store.my_agents(live.sub("alice"))[0]["name"]
     assert f"agent=&quot;{first}&quot;" in page  # defaults to one of the person's own agents
 
