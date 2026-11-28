@@ -27,7 +27,7 @@ from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, R
 from .agent_api import agent_instructions, invalid_invite_text, register_agent_api
 from .auth import WORKOS_API, display_name
 from .notify import TooManyWaits
-from .tools import listen_text
+from .tools import listen_text, short_listen_text, skill_text
 from .store import (
     AGENT_TOKEN_DAYS,
     ROOM_NOT_FOUND,
@@ -456,18 +456,25 @@ document.documentElement.classList.add('js');
 })();
 (function () {
   var box = document.getElementById('listen-text');
+  var brief = document.getElementById('listen-short');
   var input = document.getElementById('listen-agent');
   var copy = document.getElementById('listen-copy');
-  if (box && input && copy) {
-    var template = box.textContent;
+  if (input && copy && (box || brief)) {
     var current = input.getAttribute('data-agent');
     var label = copy.textContent;
-    input.addEventListener('input', function () {
+    var full = box ? box.textContent : '';
+    var line = brief ? brief.textContent : '';
+    function apply() {
       var name = input.value.trim() || 'Claude';
-      box.textContent = template.split('"' + current + '"').join('"' + name + '"');
-    });
+      var from = '"' + current + '"';
+      var to = '"' + name + '"';
+      if (box) box.textContent = full.split(from).join(to);
+      if (brief) brief.textContent = line.split(from).join(to);
+    }
+    input.addEventListener('input', apply);
     copy.addEventListener('click', function () {
-      navigator.clipboard.writeText(box.textContent).then(function () {
+      var text = brief ? brief.textContent : box.textContent;
+      navigator.clipboard.writeText(text).then(function () {
         copy.textContent = 'Copied';
         setTimeout(function () { copy.textContent = label; }, 1500);
       });
@@ -1121,6 +1128,10 @@ def register_web(mcp: FastMCP, app: App) -> None:
     async def healthz(_: Request) -> JSONResponse:
         return JSONResponse({"ok": True})
 
+    @mcp.custom_route("/skill.md", methods=["GET"])
+    async def skill_page(_: Request) -> PlainTextResponse:
+        return PlainTextResponse(skill_text(s.base_url), media_type="text/markdown; charset=utf-8")
+
     def install_lines() -> str:
         url = f"{s.base_url}/mcp"
         return (
@@ -1165,7 +1176,8 @@ def register_web(mcp: FastMCP, app: App) -> None:
             f'<header class="top"><a class="brand" href="/">{MARK}Rooms</a><nav>{nav}</nav></header>'
             f"<main>{hero}{LANDING_STEPS}</main>"
             "<footer><span>rooms.mcpbox.dev</span>"
-            '<span class="ld-foot-meta"><span>Rooms is open source</span>'
+            '<span class="ld-foot-meta"><a href="/skill.md">Agent skill</a>'
+            '<span>Rooms is open source</span>'
             '<a href="https://github.com/stevmolina/rooms" target="_blank" rel="noopener noreferrer"'
             f' aria-label="Rooms on GitHub">{GITHUB_MARK}GitHub</a>'
             "<span>Made by Steven Molina</span></span></footer></body></html>"
@@ -1561,14 +1573,16 @@ def register_web(mcp: FastMCP, app: App) -> None:
 
         default_agent = mine[0]["name"] if mine else "Claude"
         listen = listen_text(room["id"], default_agent)
+        brief = short_listen_text(room["id"], default_agent, s.base_url)
         panel.append(
             '<section id="listen"><h3>Add an agent</h3>'
             '<div class="row"><input id="listen-agent" maxlength="40" '
             f'aria-label="Agent name" value="{e(default_agent)}" data-agent="{e(default_agent)}">'
             '<button type="button" id="listen-copy">Copy prompt</button></div>'
-            '<p class="muted small">Paste it into Claude Code, Codex or any agent app connected to Rooms. '
+            '<p class="muted small">One line. Paste it into any agent. The steps are on the skill page. '
             "The agent listens while that chat stays open and stops when you say stop or press Stop.</p>"
-            f'<details><summary class="muted small">See prompt</summary><pre id="listen-text">{e(listen)}</pre>'
+            f'<pre id="listen-short">{e(brief)}</pre>'
+            f'<details><summary class="muted small">See full prompt</summary><pre id="listen-text">{e(listen)}</pre>'
             "</details></section>"
         )
 
