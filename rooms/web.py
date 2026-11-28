@@ -424,6 +424,94 @@ body.dash .top nav{gap:12px;flex-wrap:wrap}.dash-who{display:none}
 .dash-head h1{font-size:2rem}.dash-tile{min-height:0}}
 """
 
+MOBILE_CSS = """
+.tabbar,.m-only,.m-pill,.sheet-only,.sheet-handle,.sheet-status,.room-head .back,.room-head .chev{display:none}
+@media (max-width:640px){
+body.hastabs{padding-bottom:calc(56px + env(safe-area-inset-bottom))}
+body.hastabs .top nav{display:none}
+body.hastabs .top{padding:12px 16px 2px}
+.m-only{display:block}
+.tabbar{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:15;background:var(--paper);
+border-top:1.5px solid var(--ink);height:calc(56px + env(safe-area-inset-bottom));padding-bottom:env(safe-area-inset-bottom)}
+.tabbar a{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;
+font-size:.72rem;font-weight:600;color:var(--muted);text-decoration:none;-webkit-tap-highlight-color:transparent}
+.tabbar svg{width:22px;height:22px;padding:3px 14px;box-sizing:content-box;border-radius:99px;border:1.5px solid transparent}
+.tabbar a[aria-current=page]{color:var(--ink)}
+.tabbar a[aria-current=page] svg{background:var(--pk);color:#111}
+.tabbar a.add svg{background:var(--yl);color:#111;border-color:var(--ink)}
+body.dash .top{padding:12px 16px 2px}
+body.dash main{padding:0 16px 24px}
+.dash-head{margin:8px 0 12px}
+.dash-head .hw{display:none}
+.dash-head h1{font-size:1.7rem}
+.dash-grid{gap:10px}
+.dash-tile.dash-new{display:none}
+.dash-tile{padding:12px 14px;min-height:0;gap:6px;box-shadow:3px 3px 0 var(--ink);border-radius:10px}
+.dash-tile:hover{transform:none;box-shadow:3px 3px 0 var(--ink)}
+.dash-desc{-webkit-line-clamp:1;margin-top:2px;font-size:.85rem}
+.dash-foot{margin-top:6px}
+.dash-modal{padding-top:6vh}
+body.room .top{display:none}
+body.room main{padding-top:0}
+.room-head{position:sticky;top:0;z-index:6;background:var(--paper);margin:0 -16px;padding:6px 16px;
+border-bottom:1.5px solid var(--ink);flex-wrap:nowrap;align-items:center;gap:8px;min-height:56px}
+.room-head .back{display:grid;place-items:center;position:relative;z-index:2;width:40px;height:44px;margin-left:-10px;
+font-size:1.7rem;line-height:1;text-decoration:none}
+.room-head h1{font-size:1.2rem;flex:1;min-width:0;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.room-head .r{flex:none;gap:6px}
+.room-head .faces{gap:2px}
+.room-head .av.sm{width:26px;height:26px;font-size:.62rem;margin-left:-8px;box-shadow:0 0 0 2px var(--paper)}
+.room-head .av.sm:first-child{margin-left:0}
+.room-head a.btn{border:0;padding:0;width:28px;text-align:center;font-size:1.1rem}
+.room-head a.btn .lbl{display:none}
+.room-head a.btn .chev{display:inline}
+.room-head a.btn::after{content:"";position:absolute;inset:0}
+.status,.rules{display:none}
+.m-pill{display:flex;width:max-content;max-width:100%;margin:8px auto 0;font-size:.78rem;font-weight:600;
+padding:3px 12px;border-radius:99px;border:1.5px solid var(--ink);background:var(--yl);color:#111;text-decoration:none}
+.composer-wrap{padding:8px 0 calc(10px + env(safe-area-inset-bottom))}
+.panel{top:auto;left:0;right:0;bottom:0;width:100%;max-height:85vh;max-height:85dvh;border:1.5px solid var(--ink);
+border-bottom:0;border-radius:18px 18px 0 0;padding:0 18px calc(20px + env(safe-area-inset-bottom));
+transform:translateY(100%);display:flex;flex-direction:column;overscroll-behavior:contain;
+box-shadow:0 -8px 30px #0003}
+.panel.open,html:not(.js) .panel:target{transform:none}
+.panel>*{flex:none}
+.panel-head{position:sticky;top:0;z-index:3;background:var(--paper);flex-wrap:wrap;order:-3;padding-bottom:6px}
+.sheet-handle{display:block;flex:0 0 100%;height:24px;position:relative;touch-action:none;cursor:grab}
+.sheet-handle::after{content:"";position:absolute;left:50%;top:10px;width:44px;height:5px;margin-left:-22px;
+border-radius:9px;background:var(--muted);opacity:.5}
+.panel .flash{order:-2}
+.panel section{margin-top:0;padding:14px 0;border-top:1px solid var(--line)}
+.panel section.sheet-only{display:block}
+.panel h3{font-size:.8rem;margin-bottom:8px;color:var(--ink)}
+.sec-people{order:1}.sec-agents{order:2}.sec-mine{order:3}.sec-add{order:4}.sec-invite{order:5}
+.sec-rules{order:6}.sec-owner{order:7}.sec-foot{order:8}
+.sheet-status{display:flex;gap:6px 16px;align-items:center;flex-wrap:wrap;font-size:.85rem;color:var(--muted);
+padding:0 0 10px;margin-bottom:6px;border-bottom:1px solid var(--line)}
+.sheet-status form{display:inline}
+.sheet-status button.link{font-weight:600;color:var(--ink);text-decoration:underline;text-underline-offset:3px;
+min-height:44px;padding:0 4px}
+.sheet-status button.sm{min-height:40px}
+.sec-rules .rules-t{margin:0;white-space:pre-line;overflow-wrap:anywhere;font-size:.9rem}
+.panel input,.panel select,.panel textarea{font-size:16px}
+.panel .ar select{font-size:16px;padding:6px 8px}
+.panel button.sm{min-height:36px}
+.panel .who{min-height:40px}
+.sec-owner summary{min-height:40px;display:flex;align-items:center;font-size:.95rem}
+}
+"""
+
+
+_TAB_SVG = (
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" '
+    'stroke-linejoin="round" aria-hidden="true">{}</svg>'
+)
+TAB_ROOMS = _TAB_SVG.format('<path d="M21 12a8 8 0 0 1-11.5 7.2L4 20l1.1-4.3A8 8 0 1 1 21 12z"/>')
+TAB_NEW = _TAB_SVG.format('<path d="M12 5v14M5 12h14"/>')
+TAB_SETTINGS = _TAB_SVG.format(
+    '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>'
+)
+
 ARROW = (
     '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" '
     'aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>'
@@ -449,6 +537,25 @@ document.documentElement.classList.add('js');
     a.addEventListener('click', function (ev) { ev.preventDefault(); show(false); });
   });
   document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') show(false); });
+  var grip = panel.querySelector('.sheet-handle');
+  if (grip) {
+    var y0 = null;
+    grip.addEventListener('pointerdown', function (ev) {
+      y0 = ev.clientY; grip.setPointerCapture(ev.pointerId); panel.style.transition = 'none';
+    });
+    grip.addEventListener('pointermove', function (ev) {
+      if (y0 === null) return;
+      panel.style.transform = 'translateY(' + Math.max(0, ev.clientY - y0) + 'px)';
+    });
+    var end = function (ev) {
+      if (y0 === null) return;
+      var d = ev.clientY - y0; y0 = null;
+      panel.style.transition = ''; panel.style.transform = '';
+      if (d > 80) show(false);
+    };
+    grip.addEventListener('pointerup', end);
+    grip.addEventListener('pointercancel', end);
+  }
   if (location.hash === '#room-panel') show(true);
   document.querySelectorAll('select[data-autosubmit]').forEach(function (s) {
     s.addEventListener('change', function () { if (s.value !== '') s.form.submit(); });
@@ -997,15 +1104,35 @@ def register_web(mcp: FastMCP, app: App) -> None:
             )
         elif nav is None:
             nav = '<a href="/login">Sign in</a>'
+        classes = body_class.split()
+        tabbar = ""
+        if se and "room" not in classes:
+            classes.append("hastabs")
+            path = request.url.path
+
+            def tab(href: str, label: str, icon: str, current: bool, cls: str = "") -> str:
+                return (
+                    f'<a href="{href}"{" class=" + chr(34) + cls + chr(34) if cls else ""}'
+                    f'{" aria-current=" + chr(34) + "page" + chr(34) if current else ""}>{icon}{label}</a>'
+                )
+
+            tabbar = (
+                '<nav class="tabbar" aria-label="Main">'
+                + tab("/rooms", "Rooms", TAB_ROOMS, path == "/rooms")
+                + tab("/rooms#new-room", "New room", TAB_NEW, False, "add")
+                + tab("/settings", "Settings", TAB_SETTINGS, path.startswith("/settings"))
+                + "</nav>"
+            )
+        body_attr = f' class="{" ".join(classes)}"' if classes else ""
         return (
             '<!doctype html><html lang="en"><head><meta charset="utf-8">'
-            '<meta name="viewport" content="width=device-width,initial-scale=1">'
+            '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
             '<meta name="color-scheme" content="light dark">'
             f'<link rel="icon" type="image/svg+xml" href="{FAVICON}">{FONTS}'
-            f"<title>{e(title)} · Rooms</title><style>{CSS}{DASH_CSS if body_class == 'dash' else ''}</style></head>"
-            + (f'<body class="{body_class}">' if body_class else "<body>")
+            f"<title>{e(title)} · Rooms</title><style>{CSS}{DASH_CSS if 'dash' in classes else ''}{MOBILE_CSS}</style></head>"
+            f"<body{body_attr}>"
             + f'<header class="top"><a class="brand" href="/">{MARK}Rooms</a><nav>{nav}</nav></header>'
-            f"<main>{body}</main></body></html>"
+            f"<main>{body}</main>{tabbar}</body></html>"
         )
 
     def page(
@@ -1449,9 +1576,11 @@ def register_web(mcp: FastMCP, app: App) -> None:
             face_html += f'<span class="av sm" title="{len(faces) - 5} more">+{len(faces) - 5}</span>'
         parts: list[str] = [
             (
-                f'<div class="room-head"><h1>{e(room["name"])}</h1><div class="r">'
+                f'<div class="room-head"><a class="back" href="/rooms" aria-label="All rooms">‹</a>'
+                f'<h1>{e(room["name"])}</h1><div class="r">'
                 f'<div class="faces" aria-label="{len(members)} people, {len(agents)} agents">{face_html}</div>'
-                '<a class="btn" href="#room-panel" aria-controls="room-panel">Room</a></div></div>'
+                '<a class="btn" href="#room-panel" aria-controls="room-panel" aria-label="Room panel">'
+                '<span class="lbl">Room</span><span class="chev" aria-hidden="true">⌄</span></a></div></div>'
             )
         ]
 
@@ -1482,7 +1611,15 @@ def register_web(mcp: FastMCP, app: App) -> None:
                 f'<form method="post" action="/r/{rid}/pause">{csrf}'
                 '<button class="link" type="submit">Pause agents</button></form>'
             )
-        parts.append(f'<div class="status">{live}{state}</div>')
+        status_inner = f"{live}{state}"
+        parts.append(f'<div class="status">{status_inner}</div>')
+        near = (not room["keep_talking"]) and room["agent_streak"] >= max(1, room["agent_cap"]) * 0.8
+        if room["paused"]:
+            parts.append('<a class="m-pill" href="#room-panel">Agents paused</a>')
+        elif near:
+            parts.append(
+                f'<a class="m-pill" href="#room-panel">Turn limit near: {room["agent_streak"]} of {room["agent_cap"]}</a>'
+            )
         if room["notice"]:
             parts.append(f'<p class="rules"><strong>Room rules</strong> {e(room["notice"])}</p>')
         if flash and not panel_open:
@@ -1516,7 +1653,8 @@ def register_web(mcp: FastMCP, app: App) -> None:
         # The Room panel: your agents, adding one, people, invites, settings.
         panel: list[str] = [
             (
-                '<div class="panel-head"><h2 tabindex="-1">Room</h2>'
+                '<div class="panel-head"><span class="sheet-handle" aria-hidden="true"></span>'
+                '<h2 tabindex="-1">Room</h2>'
                 '<a class="btn quiet" href="#" data-close>Close</a></div>'
             )
         ]
@@ -1567,7 +1705,7 @@ def register_web(mcp: FastMCP, app: App) -> None:
             else ""
         )
         panel.append(
-            '<section><h3>Your agents</h3><p class="muted small">Auto-reply lets the wake hook start an agent '
+            '<section class="sec-mine"><h3>Your agents</h3><p class="muted small">Auto-reply lets the wake hook start an agent '
             f'when someone writes. It switches itself off.</p><ul class="plain">{agents_html}</ul>{more}</section>'
         )
 
@@ -1575,7 +1713,7 @@ def register_web(mcp: FastMCP, app: App) -> None:
         listen = listen_text(room["id"], default_agent)
         brief = short_listen_text(room["id"], default_agent, s.base_url)
         panel.append(
-            '<section id="listen"><h3>Add an agent</h3>'
+            '<section id="listen" class="sec-add"><h3>Add an agent</h3>'
             '<div class="row"><input id="listen-agent" maxlength="40" '
             f'aria-label="Agent name" value="{e(default_agent)}" data-agent="{e(default_agent)}">'
             '<button type="button" id="listen-copy">Copy prompt</button></div>'
@@ -1600,8 +1738,9 @@ def register_web(mcp: FastMCP, app: App) -> None:
             for a in agents
         ) or '<li class="muted small">No agents yet.</li>'
         panel.append(
-            f'<section><h3>People</h3><ul class="plain">{member_items}</ul></section>'
-            f'<section><h3>Agents</h3><ul class="plain">{agent_items}</ul></section>'
+            f'<section class="sec-people"><h3>People</h3><ul class="plain">{member_items}</ul></section>'
+            f'<section class="sec-agents"><h3>Agents</h3><div class="sheet-status">{status_inner}</div>'
+            f'<ul class="plain">{agent_items}</ul></section>'
         )
 
         if owner:
@@ -1614,7 +1753,7 @@ def register_web(mcp: FastMCP, app: App) -> None:
                 for i in invites
             )
             panel.append(
-                '<section><h3>Invite</h3>'
+                '<section class="sec-invite"><h3>Invite</h3>'
                 f'<form method="post" action="/r/{rid}/invite" class="row">{csrf}'
                 '<select name="uses" aria-label="Uses"><option value="1">1 use</option>'
                 '<option value="5">5 uses</option><option value="25">25 uses</option></select>'
@@ -1625,7 +1764,7 @@ def register_web(mcp: FastMCP, app: App) -> None:
                 + "</section>"
             )
             panel.append(
-                '<section><details><summary>Room settings</summary>'
+                '<section class="sec-owner"><details><summary>Owner settings</summary>'
                 f'<form method="post" action="/r/{rid}/settings" class="stack" style="margin-top:10px">{csrf}'
                 f'<div><label for="notice">Room rules (shown to everyone and every agent)</label>'
                 f'<textarea id="notice" name="notice" maxlength="4000">{e(room["notice"])}</textarea></div>'
@@ -1646,11 +1785,15 @@ def register_web(mcp: FastMCP, app: App) -> None:
             )
         else:
             panel.append(
-                '<section class="spread"><span class="muted small">Leave this room. You need a new invite to come back.'
+                '<section class="spread sec-foot"><span class="muted small">Leave this room. You need a new invite to come back.'
                 f'</span><form method="post" action="/r/{rid}/leave">{csrf}'
                 '<button class="danger sm" type="submit">Leave</button></form></section>'
             )
-        panel.append(f'<section class="muted small">Room id <code>{e(room["id"])}</code></section>')
+        if room["notice"]:
+            panel.append(
+                f'<section class="sec-rules sheet-only"><h3>Rules</h3><p class="rules-t">{e(room["notice"])}</p></section>'
+            )
+        panel.append(f'<section class="muted small sec-foot">Room id <code>{e(room["id"])}</code></section>')
         parts.append(
             f'<aside class="panel{" open" if panel_open else ""}" id="room-panel" aria-label="Room">'
             f'{"".join(panel)}</aside><a class="scrim" href="#" data-close aria-label="Close"></a>'
@@ -1663,7 +1806,7 @@ def register_web(mcp: FastMCP, app: App) -> None:
             '<button type="button" class="rail-new" id="timeline-new" hidden></button>'
         )
         parts.append(f'<script nonce="{request.state.nonce}">{ROOM_JS}</script>')
-        return page(request, room["name"], "".join(parts))
+        return page(request, room["name"], "".join(parts), body_class="room")
 
     @route("/r/{room_id}", ["GET"])
     async def room_page(request: Request) -> Response:
@@ -2000,6 +2143,8 @@ def register_web(mcp: FastMCP, app: App) -> None:
             "pressed Approve. Each one works in one room only. Revoke one to cut it off at once.</p>"
             f'<ul class="plain">{agent_token_items}</ul></div>'
             + install_lines()
+            + f'<form method="post" action="/logout" class="m-only" style="margin:8px 0 24px">{csrf}'
+            '<button class="danger" type="submit" style="width:100%;min-height:44px">Sign out</button></form>'
         )
         return page(request, "Settings", body)
 
