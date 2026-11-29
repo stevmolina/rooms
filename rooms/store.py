@@ -306,6 +306,187 @@ class Store:
             return current
         return self.upsert_user(user_id, email, name)
 
+    def _pokebots_has_activity(
+        self, c: sqlite3.Connection, pokebots_sub: str, own: sqlite3.Row
+    ) -> bool:
+        return bool(
+            (own["email"] or "").strip()
+            or c.execute("SELECT 1 FROM members WHERE user_id = ? LIMIT 1", (pokebots_sub,)).fetchone()
+            or c.execute("SELECT 1 FROM rooms WHERE owner_id = ? LIMIT 1", (pokebots_sub,)).fetchone()
+            or c.execute(
+                "SELECT 1 FROM agents WHERE user_id = ? AND lower(name) != 'rooms api' LIMIT 1",
+                (pokebots_sub,),
+            ).fetchone()
+            or c.execute(
+                "SELECT 1 FROM messages WHERE author_user_id = ? LIMIT 1", (pokebots_sub,)
+            ).fetchone()
+            or c.execute(
+                "SELECT 1 FROM invites WHERE created_by = ? LIMIT 1", (pokebots_sub,)
+            ).fetchone()
+            or c.execute(
+                "SELECT 1 FROM tasks WHERE created_by_user = ? LIMIT 1", (pokebots_sub,)
+            ).fetchone()
+            or c.execute(
+                "SELECT 1 FROM room_memory WHERE user_id = ? LIMIT 1", (pokebots_sub,)
+            ).fetchone()
+            or c.execute(
+                "SELECT 1 FROM listen_tokens WHERE user_id = ? LIMIT 1", (pokebots_sub,)
+            ).fetchone()
+            or c.execute(
+                "SELECT 1 FROM web_sessions WHERE user_id = ? LIMIT 1", (pokebots_sub,)
+            ).fetchone()
+            or c.execute(
+                "SELECT 1 FROM wake_tokens WHERE user_id = ? LIMIT 1", (pokebots_sub,)
+            ).fetchone()
+            or c.execute(
+                "SELECT 1 FROM agent_tokens WHERE user_id = ? LIMIT 1", (pokebots_sub,)
+            ).fetchone()
+        )
+
+    def get_pokebots_link(self, pokebots_sub: str) -> dict[str, str] | None:
+        r = self.db.one(
+            "SELECT u.id, u.email, u.name, l.linked_via "
+            "FROM pokebots_links l JOIN users u ON u.id = l.user_id "
+            "WHERE l.pokebots_sub = ?",
+            (pokebots_sub,),
+        )
+        if not r:
+            return None
+        return {
+            "sub": r["id"],
+            "email": r["email"],
+            "name": r["name"],
+            "linked_via": r["linked_via"],
+        }
+
+    def find_pokebots_email_candidate(
+        self, pokebots_sub: str, verified_email: str
+    ) -> dict[str, str] | None:
+        """Read-only lookup of a unique unlinked non-Pokebots user matching `verified_email`."""
+        email = verified_email.strip().lower()
+        if not email:
+            return None
+        with self.db.tx() as c:
+            if c.execute(
+                "SELECT 1 FROM pokebots_links WHERE pokebots_sub = ?", (pokebots_sub,)
+            ).fetchone():
+                return None
+            own = c.execute(
+                "SELECT id, email, name FROM users WHERE id = ?", (pokebots_sub,)
+            ).fetchone()
+            if own and self._pokebots_has_activity(c, pokebots_sub, own):
+                return None
+            matches = c.execute(
+                "SELECT id, email, name FROM users "
+                "WHERE lower(trim(email)) = ? AND id NOT LIKE 'pokebots:%'",
+                (email,),
+            ).fetchall()
+            if len(matches) != 1:
+                return None
+            target = matches[0]
+            taken = c.execute(
+                "SELECT pokebots_sub FROM pokebots_links WHERE user_id = ?",
+                (target["id"],),
+            ).fetchone()
+            if taken is not None:
+                return None
+            return {"sub": target["id"], "email": target["email"], "name": target["name"]}
+
+    def resolve_pokebots_user(
+        self,
+        pokebots_sub: str,
+        verified_email: str,
+        name: str,
+        allow_email_link: bool = True,
+        expected_target_id: str | None = None,
+    ) -> dict[str, str]:
+        """Resolve a Pokebots subject (`pokebots:<id>`) to a Rooms user identity.
+
+        Exact linking rule:
+        1. Only called with `verified_email` when the signed Pokebots RS256 token has
+           `email_verified is True` (never a client-controlled claim).
+        2. When `allow_email_link` is True (i.e. token does not request `profile == "native"`):
+           - If `pokebots_sub` already has a `pokebots_links` row, return that linked user.
+           - If `pokebots_sub` already owns rooms, memberships, non-default agents, messages,
+             tokens, sessions, or a non-empty email in `users`, keep `pokebots_sub` isolated.
+           - Otherwise, if `verified_email` matches exactly ONE existing non-Pokebots Rooms
+             user (case-insensitive) that is not already linked to another Pokebots subject
+             (and, for WorkOS users, whose live WorkOS record was confirmed to still hold
+             `verified_email`), atomically bind `pokebots_sub -> user_id` in `pokebots_links`
+             (1-to-1) inside a SAVEPOINT, remove any empty placeholder `pokebots_sub` row,
+             and return that existing user's identity.
+        3. In all other cases (native profile, unverified/missing email, stale/revoked WorkOS
+           account, ambiguous match, or target already linked elsewhere), keep `pokebots_sub`
+           isolated without attaching.
+        """
+        email = verified_email.strip().lower()
+        clean_name = clean_display_name(
+            name or (email.split("@", 1)[0] if email else "Pokebots user")
+        )
+        with self.db.tx() as c:
+            if allow_email_link:
+                link = c.execute(
+                    "SELECT u.id, u.email, u.name "
+                    "FROM pokebots_links l JOIN users u ON u.id = l.user_id "
+                    "WHERE l.pokebots_sub = ?",
+                    (pokebots_sub,),
+                ).fetchone()
+                if link:
+                    return {"sub": link["id"], "email": link["email"], "name": link["name"]}
+
+            own = c.execute(
+                "SELECT id, email, name FROM users WHERE id = ?",
+                (pokebots_sub,),
+            ).fetchone()
+            own_has_activity = bool(own and self._pokebots_has_activity(c, pokebots_sub, own))
+
+            if allow_email_link and email and not own_has_activity:
+                matches = c.execute(
+                    "SELECT id, email, name FROM users "
+                    "WHERE lower(trim(email)) = ? AND id NOT LIKE 'pokebots:%'",
+                    (email,),
+                ).fetchall()
+                if len(matches) == 1:
+                    target = matches[0]
+                    if expected_target_id is None or target["id"] == expected_target_id:
+                        taken = c.execute(
+                            "SELECT pokebots_sub FROM pokebots_links WHERE user_id = ?",
+                            (target["id"],),
+                        ).fetchone()
+                        if taken is None:
+                            c.execute("SAVEPOINT pokebots_link")
+                            try:
+                                c.execute(
+                                    "INSERT INTO pokebots_links (pokebots_sub, user_id, linked_via, created_at) "
+                                    "VALUES (?, ?, 'verified_email', ?)",
+                                    (pokebots_sub, target["id"], self.now()),
+                                )
+                                if own is not None:
+                                    c.execute("DELETE FROM users WHERE id = ?", (pokebots_sub,))
+                                c.execute("RELEASE SAVEPOINT pokebots_link")
+                                return {
+                                    "sub": target["id"],
+                                    "email": target["email"],
+                                    "name": target["name"],
+                                }
+                            except sqlite3.IntegrityError:
+                                c.execute("ROLLBACK TO SAVEPOINT pokebots_link")
+                                c.execute("RELEASE SAVEPOINT pokebots_link")
+
+            if own:
+                final_email = (own["email"] or "").strip().lower() or email
+                final_name = own["name"]
+                if final_name == "Pokebots user" and clean_name != "Pokebots user":
+                    final_name = clean_name
+                if final_email != own["email"] or final_name != own["name"]:
+                    c.execute(
+                        "UPDATE users SET email = ?, name = ? WHERE id = ?",
+                        (final_email, final_name, pokebots_sub),
+                    )
+                return {"sub": pokebots_sub, "email": final_email, "name": final_name}
+
+            return {"sub": pokebots_sub, "email": email, "name": clean_name}
+
     # ---- agents ------------------------------------------------------
 
     def _agent(self, c: sqlite3.Connection, user_id: str, name: str, create: bool) -> dict[str, Any]:

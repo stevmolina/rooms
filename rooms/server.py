@@ -136,7 +136,7 @@ def build_server(settings: Settings | None = None) -> FastMCP:
                 except asyncio.CancelledError:
                     pass
 
-    verifier = user_verifier(settings)
+    verifier = user_verifier(settings, link_store=app.store)
     mcp = FastMCP(
         name="Rooms",
         instructions=INSTRUCTIONS,

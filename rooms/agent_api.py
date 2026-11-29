@@ -39,6 +39,7 @@ from .store import (
     Unauthenticated,
     clean_status,
     iso,
+    user_tag,
 )
 from .tools import (
     LISTEN_TOKEN_HOURS,
@@ -186,6 +187,7 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
             verified is None
             and app.user_verifier is not None
             and app.user_verifier is not mcp.auth
+            and getattr(mcp.auth, "token_verifier", None) is not app.user_verifier
         ):
             verified = await app.user_verifier.verify_token(token)
         return verified
@@ -230,6 +232,21 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
             raise Invalid(f"{name} is out of range")
         return n
 
+    allowed_cors = set(s.cors_origins)
+
+    def apply_cors(request: Request, resp: Response) -> Response:
+        if not request.url.path.startswith("/api/v1/") or not allowed_cors:
+            return resp
+        vary = resp.headers.get("vary")
+        if not vary:
+            resp.headers["Vary"] = "Origin"
+        elif "origin" not in {v.strip().lower() for v in vary.split(",")}:
+            resp.headers["Vary"] = f"{vary}, Origin"
+        origin = request.headers.get("origin")
+        if origin and origin in allowed_cors:
+            resp.headers["Access-Control-Allow-Origin"] = origin
+        return resp
+
     def api(path: str, methods: list[str], *, auth: bool = True):
         """Register a JSON route: security headers, clean JSON errors and, with
         auth, a valid bearer token (else 401)."""
@@ -237,6 +254,24 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
         def deco(fn: Callable[..., Awaitable[Response]]):
             async def endpoint(request: Request) -> Response:
                 nonce = secrets.token_urlsafe(16)
+                if request.method == "OPTIONS":
+                    origin = request.headers.get("origin")
+                    if request.url.path.startswith("/api/v1/") and origin and origin in allowed_cors:
+                        resp = Response(status_code=204)
+                        resp.headers["Access-Control-Allow-Origin"] = origin
+                        resp.headers["Access-Control-Allow-Methods"] = (
+                            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+                        )
+                        resp.headers["Access-Control-Allow-Headers"] = (
+                            "Authorization, Content-Type"
+                        )
+                        resp.headers["Access-Control-Max-Age"] = "600"
+                        resp.headers["Vary"] = "Origin"
+                        return secure(resp, nonce)
+                    resp = Response(status_code=403)
+                    if allowed_cors:
+                        resp.headers["Vary"] = "Origin"
+                    return secure(resp, nonce)
                 try:
                     if auth:
                         header = request.headers.get("authorization") or ""
@@ -255,15 +290,24 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
                                     str(claims["email"]),
                                     str(claims.get("name") or ""),
                                 )
-                                agent_param = request.query_params.get("agent")
-                                agent = store.agent(user["id"], agent_param or "Rooms API")
-                                grant = {
-                                    "user_id": user["id"],
-                                    "agent": agent["name"],
-                                    "agent_id": agent["id"],
-                                    "room_id": None,
-                                    "person": not agent_param,
-                                }
+                                if request.url.path == "/api/v1/me":
+                                    grant = {
+                                        "user_id": user["id"],
+                                        "agent": "Rooms API",
+                                        "agent_id": None,
+                                        "room_id": None,
+                                        "person": True,
+                                    }
+                                else:
+                                    agent_param = request.query_params.get("agent")
+                                    agent = store.agent(user["id"], agent_param or "Rooms API")
+                                    grant = {
+                                        "user_id": user["id"],
+                                        "agent": agent["name"],
+                                        "agent_id": agent["id"],
+                                        "room_id": None,
+                                        "person": not agent_param,
+                                    }
                         if not grant:
                             raise Unauthenticated(
                                 "invalid or expired bearer token"
@@ -320,16 +364,20 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
                     )
                 if resp.status_code == 401:
                     resp.headers["WWW-Authenticate"] = "Bearer"
-                return secure(resp, nonce)
+                return apply_cors(request, secure(resp, nonce))
 
             endpoint.__name__ = "api_" + fn.__name__
-            mcp.custom_route(path, methods=methods)(endpoint)
-            if path.startswith("/api/rooms"):
-                versioned = path.replace("/api/rooms", "/api/v1/rooms", 1)
-                mcp.custom_route(versioned, methods=methods)(endpoint)
-                paths.setdefault(versioned, {}).update({m.lower(): fn.__name__ for m in methods})
-            elif path.startswith("/api/v1") and "unknown" not in path:
-                paths.setdefault(path, {}).update({m.lower(): fn.__name__ for m in methods})
+            v1_methods = list(methods) if "OPTIONS" in methods else [*methods, "OPTIONS"]
+            if path.startswith("/api/v1"):
+                mcp.custom_route(path, methods=v1_methods)(endpoint)
+                if "unknown" not in path:
+                    paths.setdefault(path, {}).update({m.lower(): fn.__name__ for m in methods})
+            else:
+                mcp.custom_route(path, methods=methods)(endpoint)
+                if path.startswith("/api/rooms"):
+                    versioned = path.replace("/api/rooms", "/api/v1/rooms", 1)
+                    mcp.custom_route(versioned, methods=v1_methods)(endpoint)
+                    paths.setdefault(versioned, {}).update({m.lower(): fn.__name__ for m in methods})
             return fn
 
         return deco
@@ -714,6 +762,23 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
         return tasks.release(store, u, room_id, agent, tid)
 
     # ---- versioned user room management routes (/api/v1/...) ------------
+
+    @api("/api/v1/me", ["GET"])
+    async def me(request: Request) -> Response:
+        g = user_only(request)
+        u = store.get_user(g["user_id"])
+        if not u:
+            raise Unauthenticated("invalid or expired bearer token")
+        return JSONResponse(
+            {
+                "user": {
+                    "id": u["id"],
+                    "name": u["name"],
+                    "email": u["email"],
+                    "tag": user_tag(u["id"]),
+                }
+            }
+        )
 
     @api("/api/v1/rooms", ["POST"])
     async def room_create(request: Request) -> Response:
