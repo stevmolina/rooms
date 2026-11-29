@@ -17,11 +17,14 @@ from urllib.parse import urlsplit
 
 import httpx
 from fastmcp import FastMCP
+from fastmcp.server.auth import TokenVerifier
 from starlette.middleware import Middleware
 
-from .auth import build_auth
+from . import tasks
+from .auth import build_auth, user_verifier
 from .config import Settings
 from .db import Database
+from .memory import RoomMemory
 from .notify import Notifier
 from .store import Store
 from .tools import INSTRUCTIONS, Listening, register_tools
@@ -34,6 +37,7 @@ DEV_HOSTS = {"localhost", "127.0.0.1", "::1"}
 _SECRET_PATHS = re.compile(r"^/join/[^/]+")
 
 PURGE_EVERY = 3600
+TASK_SWEEP_EVERY = 30
 
 
 @dataclass
@@ -42,7 +46,12 @@ class App:
     store: Store
     notifier: Notifier = field(default_factory=Notifier)
     listening: Listening = field(default_factory=Listening)
+    user_verifier: TokenVerifier | None = None
     workos_transport: httpx.AsyncBaseTransport | None = None
+    memory: RoomMemory = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.memory = RoomMemory(self.store)
 
 
 async def _purge_loop(store: Store) -> None:
@@ -54,6 +63,16 @@ async def _purge_loop(store: Store) -> None:
         except Exception:  # keep the loop alive; log and retry next hour
             log.exception("retention purge failed")
         await asyncio.sleep(PURGE_EVERY)
+
+
+async def _task_sweep_loop(app: App) -> None:
+    while True:
+        try:
+            for room_id in tasks.expire_due(app.store):
+                app.notifier.bump(room_id)
+        except Exception:
+            log.exception("task claim sweep failed")
+        await asyncio.sleep(TASK_SWEEP_EVERY)
 
 
 def redact_path(path: str) -> str:
@@ -105,23 +124,27 @@ def build_server(settings: Settings | None = None) -> FastMCP:
 
     @asynccontextmanager
     async def lifespan(_: FastMCP) -> AsyncIterator[dict]:
-        task = asyncio.create_task(_purge_loop(app.store))
+        purge_task = asyncio.create_task(_purge_loop(app.store))
+        sweep_task = asyncio.create_task(_task_sweep_loop(app))
         try:
             yield {}
         finally:
-            task.cancel()
-            try:
-                await task
-            except asyncio.CancelledError:
-                pass
+            for bg in (purge_task, sweep_task):
+                bg.cancel()
+                try:
+                    await bg
+                except asyncio.CancelledError:
+                    pass
 
+    verifier = user_verifier(settings)
     mcp = FastMCP(
         name="Rooms",
         instructions=INSTRUCTIONS,
-        auth=build_auth(settings),
+        auth=build_auth(settings, verifier),
         lifespan=lifespan,
         mask_error_details=True,
     )
+    app.user_verifier = verifier
     register_tools(mcp, app)
     register_web(mcp, app)
     mcp.rooms_app = app  # type: ignore[attr-defined]  # tests reach the store through this

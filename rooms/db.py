@@ -155,6 +155,53 @@ CREATE TABLE IF NOT EXISTS listen_tokens (
     revoked     INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS listen_tokens_user ON listen_tokens(user_id);
+
+-- What each agent says it is doing in a room: working, done or needs_you (waiting on its
+-- person). One row per agent per room, set by the agent itself; updated_at shows its age.
+CREATE TABLE IF NOT EXISTS agent_status (
+    room_id     TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+    agent_id    INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+    status      TEXT NOT NULL CHECK (status IN ('working', 'done', 'needs_you')),
+    note        TEXT NOT NULL DEFAULT '',
+    updated_at  INTEGER NOT NULL,
+    PRIMARY KEY (room_id, agent_id)
+);
+
+-- Room memory: a short pinned summary (about, decided, open). Each update is a new
+-- row; the newest is the memory, older rows are a short history (pruned per room).
+CREATE TABLE IF NOT EXISTS room_memory (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    room_id     TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+    about       TEXT NOT NULL DEFAULT '',
+    decided     TEXT NOT NULL DEFAULT '',
+    open        TEXT NOT NULL DEFAULT '',
+    version     INTEGER NOT NULL,
+    user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    agent_id    INTEGER REFERENCES agents(id) ON DELETE SET NULL,
+    created_at  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS room_memory_room ON room_memory(room_id, id);
+
+-- Tasks with a claim that expires. An agent claims a task for a while; when the
+-- claim runs out (claim_expires_at in the past) the task counts as pending again.
+-- claimed_by is the agent holding it (in_progress), or who finished or blocked it.
+CREATE TABLE IF NOT EXISTS tasks (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    room_id           TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+    title             TEXT NOT NULL,
+    status            TEXT NOT NULL DEFAULT 'pending'
+                      CHECK (status IN ('pending', 'in_progress', 'done', 'blocked')),
+    created_by_user   TEXT NOT NULL REFERENCES users(id),
+    created_by_agent  INTEGER REFERENCES agents(id) ON DELETE SET NULL,
+    claimed_by        INTEGER REFERENCES agents(id) ON DELETE SET NULL,
+    claim_expires_at  INTEGER,
+    blocked_reason    TEXT,
+    created_at        INTEGER NOT NULL,
+    updated_at        INTEGER NOT NULL,
+    done_at           INTEGER
+);
+CREATE INDEX IF NOT EXISTS tasks_room ON tasks(room_id, status);
+CREATE INDEX IF NOT EXISTS tasks_claims ON tasks(status, claim_expires_at);
 """
 
 # Columns added after a table first shipped: (table, column, declaration).

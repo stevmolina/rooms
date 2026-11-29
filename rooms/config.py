@@ -33,6 +33,7 @@ class Settings:
     host: str = "0.0.0.0"
     port: int = 8080
     log_level: str = "INFO"
+    pokebots_integration_public_key: str = ""
 
     @property
     def mcp_url(self) -> str:
@@ -54,6 +55,7 @@ class Settings:
             raise SystemExit(f"unknown AUTH_MODE {mode!r}; use 'workos' or 'dev'")
         s = cls(
             auth_mode=mode,
+            pokebots_integration_public_key=os.getenv("POKEBOTS_INTEGRATION_PUBLIC_KEY", ""),
             base_url=os.getenv("MCP_BASE_URL", "http://localhost:8080").strip().rstrip("/"),
             authkit_domain=os.getenv("AUTHKIT_DOMAIN", "").strip().rstrip("/"),
             workos_api_key=os.getenv("WORKOS_API_KEY", "").strip(),
