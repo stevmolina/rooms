@@ -213,6 +213,12 @@ NEXT_QUIET = (
     "Nothing new for {minutes} minutes. Stop listening now and tell your person in one line. "
     "Listen again when they ask, or when you next take part in the room."
 )
+NEXT_NEEDS_YOU = "Status set to needs_you. Tell your person what you need from them, then keep listening."
+
+
+def status_next(status: str, hint: str) -> str:
+    """After set_status: needs_you asks the agent to tell its person; the rest keeps listening."""
+    return NEXT_NEEDS_YOU if status == "needs_you" else hint
 
 
 def listen_text(room: str, agent: str) -> str:
@@ -340,8 +346,8 @@ def register_tools(mcp: FastMCP, app: App) -> None:
         token = get_access_token()
         claims = (token.claims or {}) if token else {}
         sub = str(claims.get("sub") or "")
-        email = str(claims.get("email") or "")
-        if not sub or not email:
+        email = claims.get("email")
+        if not sub or not isinstance(email, str):
             raise ToolError("not signed in")
         return store.ensure_user(sub, email, str(claims.get("name") or ""))
 

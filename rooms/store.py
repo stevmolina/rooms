@@ -5,8 +5,8 @@ checks membership. A non-member and a missing room get the same NotFound.
 from __future__ import annotations
 
 import hashlib
-import re
 import json
+import re
 import secrets
 import sqlite3
 import string
@@ -61,7 +61,13 @@ DEFAULT_LIMITS: dict[str, tuple[int, int]] = {
     "agent_start": (20, 3600),
     "agent_start_owner": (60, 3600),
     "device_view": (30, 60),
+    "status": (60, 60),
+    "memory": (60, 3600),
 }
+
+STATUSES = ("working", "done", "needs_you")
+STATUS_NOTE_MAX = 140
+STATUS_STALE_SECONDS = 6 * 3600
 
 _AGENT_NAME_RE = re.compile(r"^[A-Za-z0-9 _.\-]{1,40}$")
 _MENTION_RE = re.compile(r"(?<![\w@])@([A-Za-z0-9][A-Za-z0-9_.\-]{0,39})")
@@ -70,6 +76,10 @@ _ROOM_ID_ALPHABET = string.ascii_lowercase + string.digits
 
 class RoomsError(Exception):
     """An error whose message is safe to show to the caller."""
+
+
+class Unauthenticated(RoomsError):
+    pass
 
 
 class NotFound(RoomsError):
@@ -107,7 +117,7 @@ def sha256(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
 
 
-def iso(ts: int | float | None) -> str | None:
+def iso(ts: float | None) -> str | None:
     if ts is None:
         return None
     return datetime.fromtimestamp(int(ts), UTC).isoformat().replace("+00:00", "Z")
@@ -178,6 +188,17 @@ def clean_agent_name(name: str | None) -> str:
             "agent name must be 1-40 characters: letters, digits, spaces, '-', '_' or '.'"
         )
     return value
+
+
+def clean_status(status: str | None, note: str | None = None) -> tuple[str, str]:
+    """Validate a status and its one-line note. Returns (status, note)."""
+    value = (status or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if value not in STATUSES:
+        raise Invalid("status must be one of: working, done, needs_you")
+    text = " ".join((note or "").split())
+    if len(text) > STATUS_NOTE_MAX:
+        raise Invalid(f"status note is longer than {STATUS_NOTE_MAX} characters")
+    return value, text
 
 
 def parse_mentions(body: str, explicit: list[str] | None = None) -> list[str]:
@@ -424,6 +445,11 @@ class Store:
                         (room["id"], user_id, now),
                     ).fetchall()
                 ]
+                item["needs_you"] = c.execute(
+                    "SELECT COUNT(*) FROM agent_status s JOIN agents a ON a.id = s.agent_id"
+                    " WHERE s.room_id = ? AND a.user_id = ? AND s.status = 'needs_you' AND s.updated_at > ?",
+                    (room["id"], user_id, now - STATUS_STALE_SECONDS),
+                ).fetchone()[0]
                 out.append(item)
             return out
 
@@ -438,15 +464,17 @@ class Store:
             return [dict(r, label=person_label(r["name"], r["id"])) for r in rows]
 
     def room_agents(self, user_id: str, room_id: str) -> list[dict[str, Any]]:
-        """Agents that have taken part in the room, with their auto-reply expiry."""
+        """Agents that have taken part in the room, with their auto-reply expiry and status."""
         now = self.now()
         with self.db.read() as c:
             self._room(c, user_id, room_id)
             rows = c.execute(
-                "SELECT a.id, a.name, a.user_id, u.name AS owner, ra.auto_reply_until"
+                "SELECT a.id, a.name, a.user_id, u.name AS owner, ra.auto_reply_until,"
+                " s.status, s.note AS status_note, s.updated_at AS status_at"
                 " FROM room_agents ra JOIN agents a ON a.id = ra.agent_id"
                 " JOIN users u ON u.id = a.user_id"
                 " JOIN members m ON m.room_id = ra.room_id AND m.user_id = a.user_id"
+                " LEFT JOIN agent_status s ON s.room_id = ra.room_id AND s.agent_id = ra.agent_id"
                 " WHERE ra.room_id = ? ORDER BY u.name COLLATE NOCASE, a.name",
                 (room_id,),
             ).fetchall()
@@ -456,6 +484,9 @@ class Store:
                 until = d["auto_reply_until"]
                 d["auto_reply_until"] = until if until and until > now else None
                 d["label"] = f"{d['name']} · {person_label(d['owner'], d['user_id'])}"
+                if d["status_at"]:
+                    d["status_age"] = max(0, now - d["status_at"])
+                    d["status_stale"] = d["status_age"] > STATUS_STALE_SECONDS
                 out.append(d)
             return out
 
@@ -853,6 +884,47 @@ class Store:
                 self._advance(c, room_id, reader, rows[-1]["id"])
         return [public_message(m) for m in rows]
 
+    def read_for_person(
+        self,
+        user_id: str,
+        room_id: str,
+        *,
+        since: int | None = None,
+        thread: int | None = None,
+        limit: int = READ_LIMIT,
+    ) -> list[dict[str, Any]]:
+        """Read a person's messages with the same cursor rules as an agent."""
+        with self.db.tx() as c:
+            self._room(c, user_id, room_id)
+            reader = f"u:{user_id}"
+            after = self._cursor(c, room_id, reader) if since is None else max(0, int(since))
+            rows = messages.list_after(
+                c,
+                room_id,
+                after,
+                thread_id=thread,
+                limit=max(1, min(limit, READ_LIMIT)),
+            )
+            if rows and thread is None:
+                self._advance(c, room_id, reader, rows[-1]["id"])
+        return [public_message(m) for m in rows]
+
+    def mark_read(
+        self, user_id: str, room_id: str, cursor: int, agent_name: str | None = None
+    ) -> None:
+        """Advance only to a message in this room. Never move a cursor backwards."""
+        with self.db.tx() as c:
+            self._room(c, user_id, room_id)
+            if cursor and not messages.get(c, room_id, cursor):
+                raise Invalid("cursor must name a message in this room")
+            if agent_name:
+                agent = self._agent(c, user_id, agent_name, True)
+                self._touch_agent(c, room_id, agent["id"])
+                reader = f"a:{agent['id']}"
+            else:
+                reader = f"u:{user_id}"
+            self._advance(c, room_id, reader, cursor)
+
     def recent_for_person(self, user_id: str, room_id: str, limit: int = 100) -> tuple[list[dict[str, Any]], int]:
         """The web room page: newest messages, and mark them read for the person.
 
@@ -946,7 +1018,26 @@ class Store:
         wanted = set(room_ids)
         return [r for r in mine if r in wanted]
 
-    # ---- auto-reply --------------------------------------------------
+    # ---- agent status & auto-reply -----------------------------------
+
+    def set_status(
+        self, user_id: str, room_id: str, agent_name: str, status: str | None, note: str | None = None
+    ) -> dict[str, Any]:
+        """An agent says what it is doing here: working, done or needs_you (waiting on its person)."""
+        status, note = clean_status(status, note)
+        with self.db.tx() as c:
+            self._room(c, user_id, room_id)
+            agent = self._agent(c, user_id, agent_name, True)
+            self._rate(user_id, "status")
+            self._touch_agent(c, room_id, agent["id"])
+            now = self.now()
+            c.execute(
+                "INSERT INTO agent_status (room_id, agent_id, status, note, updated_at) VALUES (?, ?, ?, ?, ?)"
+                " ON CONFLICT(room_id, agent_id) DO UPDATE SET status = excluded.status,"
+                " note = excluded.note, updated_at = excluded.updated_at",
+                (room_id, agent["id"], status, note, now),
+            )
+        return {"agent": agent["name"], "status": status, "note": note, "updated_at": iso(now)}
 
     def set_auto_reply(self, user_id: str, room_id: str, agent_id: int, hours: int) -> int | None:
         """Allow one of your agents to auto-reply in a room for 1, 8 or 24 hours (0 = off)."""

@@ -20,9 +20,26 @@ from urllib.parse import parse_qsl, quote
 
 from fastmcp import FastMCP
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
+from starlette.responses import JSONResponse, PlainTextResponse, Response
 
+from . import tasks
+from .auth import claims_pokebots_issuer
+from .memory import NEXT_READ_MEMORY
 from .notify import MAX_WAIT, TooManyWaits
+from .store import (
+    DEVICE_INTERVAL,
+    READ_LIMIT,
+    ROOM_NOT_FOUND,
+    BudgetReached,
+    Forbidden,
+    Invalid,
+    NotFound,
+    RateLimited,
+    RoomsError,
+    Unauthenticated,
+    clean_status,
+    iso,
+)
 from .tools import (
     LISTEN_TOKEN_HOURS,
     NEXT_LISTEN,
@@ -32,18 +49,7 @@ from .tools import (
     for_sleeper,
     listen_command,
     next_step,
-)
-from .store import (
-    DEVICE_INTERVAL,
-    READ_LIMIT,
-    ROOM_NOT_FOUND,
-    BudgetReached,
-    Forbidden,
-    Invalid,
-    NotFound,
-    iso,
-    RateLimited,
-    RoomsError,
+    status_next,
 )
 
 if TYPE_CHECKING:
@@ -170,6 +176,19 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
     s = app.settings
     store = app.store
     token_waiters: dict[str, int] = {}
+    paths: dict[str, Any] = {}
+
+    async def verify_user_token(token: str):
+        if claims_pokebots_issuer(token):
+            return await mcp.auth.verify_token(token)
+        verified = await mcp.auth.verify_token(token)
+        if (
+            verified is None
+            and app.user_verifier is not None
+            and app.user_verifier is not mcp.auth
+        ):
+            verified = await app.user_verifier.verify_token(token)
+        return verified
 
     def jerr(status: int, error: str, **extra: Any) -> JSONResponse:
         return JSONResponse({"error": error, **extra}, status_code=status)
@@ -213,7 +232,7 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
 
     def api(path: str, methods: list[str], *, auth: bool = True):
         """Register a JSON route: security headers, clean JSON errors and, with
-        auth, a valid agent token (else 401)."""
+        auth, a valid bearer token (else 401)."""
 
         def deco(fn: Callable[..., Awaitable[Response]]):
             async def endpoint(request: Request) -> Response:
@@ -222,12 +241,47 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
                     if auth:
                         header = request.headers.get("authorization") or ""
                         token = header[7:].strip() if header[:7].lower() == "bearer " else ""
-                        grant = store.resolve_agent_token(token)
+                        grant = store.resolve_agent_token(token) if token.startswith("ra_") else None
+                        if (
+                            request.url.path.startswith("/api/v1/")
+                            and not token.startswith("ra_")
+                            and token
+                        ):
+                            verified = await verify_user_token(token)
+                            claims = verified.claims if verified else {}
+                            if claims and claims.get("sub") and claims.get("email") is not None:
+                                user = store.ensure_user(
+                                    str(claims["sub"]),
+                                    str(claims["email"]),
+                                    str(claims.get("name") or ""),
+                                )
+                                agent_param = request.query_params.get("agent")
+                                agent = store.agent(user["id"], agent_param or "Rooms API")
+                                grant = {
+                                    "user_id": user["id"],
+                                    "agent": agent["name"],
+                                    "agent_id": agent["id"],
+                                    "room_id": None,
+                                    "person": not agent_param,
+                                }
                         if not grant:
-                            return secure(jerr(401, "invalid or expired agent token"), nonce)
+                            raise Unauthenticated(
+                                "invalid or expired bearer token"
+                                if request.url.path.startswith("/api/v1/")
+                                else "invalid or expired agent token"
+                            )
                         request.state.grant = grant
                         request.state.token = token
                     resp = await fn(request)
+                    if (
+                        auth
+                        and request.url.path.endswith("/wait")
+                        and request.state.grant["room_id"] is None
+                        and await verify_user_token(request.state.token) is None
+                    ):
+                        raise Unauthenticated("invalid or expired bearer token")
+                except Unauthenticated as exc:
+                    resp = jerr(401, str(exc))
                 except NotFound as exc:
                     resp = jerr(404, str(exc))
                 except Forbidden as exc:
@@ -241,10 +295,41 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
                     resp = jerr(400, str(exc))
                 except (OverflowError, ValueError, TypeError):
                     resp = jerr(400, "a value in the request is not valid")
+                except Exception:
+                    resp = jerr(500, "the request could not be completed")
+                if request.url.path.startswith("/api/v1") and resp.status_code >= 400:
+                    data = json.loads(resp.body)
+                    codes = {
+                        400: "invalid_request",
+                        401: "unauthorized",
+                        403: "forbidden",
+                        404: "not_found",
+                        409: "conflict",
+                        429: "rate_limited",
+                    }
+                    resp = JSONResponse(
+                        {
+                            **data,
+                            "error": {
+                                "code": codes.get(resp.status_code, "internal_error"),
+                                "message": data["error"],
+                            },
+                        },
+                        status_code=resp.status_code,
+                        headers={k: v for k, v in resp.headers.items() if k != "content-length"},
+                    )
+                if resp.status_code == 401:
+                    resp.headers["WWW-Authenticate"] = "Bearer"
                 return secure(resp, nonce)
 
             endpoint.__name__ = "api_" + fn.__name__
             mcp.custom_route(path, methods=methods)(endpoint)
+            if path.startswith("/api/rooms"):
+                versioned = path.replace("/api/rooms", "/api/v1/rooms", 1)
+                mcp.custom_route(versioned, methods=methods)(endpoint)
+                paths.setdefault(versioned, {}).update({m.lower(): fn.__name__ for m in methods})
+            elif path.startswith("/api/v1") and "unknown" not in path:
+                paths.setdefault(path, {}).update({m.lower(): fn.__name__ for m in methods})
             return fn
 
         return deco
@@ -255,9 +340,17 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
     def scoped_room(request: Request) -> str:
         """The room in the path, if this token is for it. Same error as a missing room."""
         room_id = str(request.path_params.get("room_id") or "")
-        if room_id != grant(request)["room_id"]:
+        if grant(request)["room_id"] is not None and room_id != grant(request)["room_id"]:
             raise NotFound(ROOM_NOT_FOUND)
+        if grant(request)["room_id"] is None:
+            store.room(grant(request)["user_id"], room_id)
         return room_id
+
+    def user_only(request: Request) -> dict[str, Any]:
+        g = grant(request)
+        if g["room_id"] is not None:
+            raise Forbidden("a user access token is required")
+        return g
 
     def summary(user_id: str, room_id: str) -> dict[str, Any]:
         return store.room_summary(store.room(user_id, room_id))
@@ -288,9 +381,6 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
         if wait <= 0:
             state, issued = store.poll_device(device_code)
         else:
-            # A long poll. Read-only checks while pending; the token is issued only
-            # to a client that is still connected, so an abandoned poll (Ctrl-C, a
-            # tool timeout) never swallows it. Capped per code and in total.
             if token_waiters.get(device_code, 0) >= MAX_WAITERS_PER_CODE:
                 state, issued = "slow_down", None
             elif sum(token_waiters.values()) >= MAX_TOKEN_WAITERS:
@@ -303,8 +393,6 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
                         await asyncio.sleep(min(1.0, max(0.0, deadline - time.monotonic())))
                         if await request.is_disconnected():
                             return jerr(400, "client_gone")
-                    # Best effort: a drop between this check and the reply still loses
-                    # the token; the agent then starts again.
                     if await request.is_disconnected():
                         return jerr(400, "client_gone")
                     state, issued = store.poll_device(device_code, check_interval=False)
@@ -326,12 +414,18 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
         }
         return jerr(400, state, error_description=hints.get(state, ""), interval=DEVICE_INTERVAL)
 
-    # ---- the room API (Bearer agent token) ------------------------------
+    # ---- the room API (agent tokens on /api/rooms; agent + user tokens on /api/v1/rooms) ----
 
     @api("/api/rooms", ["GET"])
     async def rooms_list(request: Request) -> Response:
         g = grant(request)
-        rooms = [r for r in store.list_rooms(g["user_id"], g["agent"]) if r["id"] == g["room_id"]]
+        rooms = [
+            r
+            for r in store.list_rooms(g["user_id"], None if g.get("person") else g["agent"])
+            if g["room_id"] is None or r["id"] == g["room_id"]
+        ]
+        for item in rooms:
+            item["memory"] = app.memory.get(g["user_id"], item["id"])
         return JSONResponse({"agent": g["agent"], "rooms": rooms, "guidance": GUIDANCE})
 
     @api("/api/rooms/{room_id}/messages", ["GET"])
@@ -340,11 +434,24 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
         room_id = scoped_room(request)
         q = request.query_params
         limit = as_int(q.get("limit"), "limit") or READ_LIMIT
+        since = as_int(q.get("since"), "since")
+        if g.get("person"):
+            msgs = store.read_for_person(
+                g["user_id"],
+                room_id,
+                since=since,
+                thread=as_int(q.get("thread"), "thread"),
+                limit=limit,
+            )
+            return JSONResponse({"messages": msgs, "room": summary(g["user_id"], room_id)})
+        first = q.get("thread") in (None, "") and app.memory.first_read(
+            g["user_id"], room_id, g["agent"], since
+        )
         msgs = store.read(
             g["user_id"],
             room_id,
             g["agent"],
-            since=as_int(q.get("since"), "since"),
+            since=since,
             thread=as_int(q.get("thread"), "thread"),
             limit=min(limit, READ_LIMIT),
         )
@@ -356,7 +463,13 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
         else:
             sleeping = store.sleeping_agent(g["user_id"], g["agent_id"], room_id)
             hint = for_sleeper(NEXT_NEW if msgs else NEXT_LISTEN, sleeping)
-        return JSONResponse({"room": room, "messages": msgs, "guidance": GUIDANCE, "next": hint})
+        out: dict[str, Any] = {"room": room, "messages": msgs, "guidance": GUIDANCE, "next": hint}
+        if first:
+            mem = app.memory.get(g["user_id"], room_id)
+            if mem:
+                out = {"memory": mem, **out}
+                out["next"] = f"{NEXT_READ_MEMORY} {hint}"
+        return JSONResponse(out)
 
     @api("/api/rooms/{room_id}/messages", ["POST"])
     async def send(request: Request) -> Response:
@@ -368,21 +481,91 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
             isinstance(mentions, list) and all(isinstance(m, str) for m in mentions)
         ):
             raise Invalid("mentions must be a list of names")
+        status, status_note = data.get("status"), data.get("status_note")
+        if status is not None:
+            clean_status(str(status), str(status_note or ""))
         msg = store.send(
             g["user_id"],
             room_id,
             data.get("body") if isinstance(data.get("body"), str) else "",
-            agent_name=g["agent"],
+            agent_name=None if g.get("person") else g["agent"],
             thread=as_int(data.get("thread"), "thread"),
             mentions=mentions,
         )
         app.notifier.bump(room_id)
+        if g.get("person") and status is None:
+            return JSONResponse({"id": msg["id"], "message": msg, "room": summary(g["user_id"], room_id)})
+        if status is not None:
+            store.set_status(g["user_id"], room_id, g["agent"], str(status), str(status_note or ""))
         app.listening.active(g["agent_id"], room_id)
         unseen = store.unread_for_agent(g["user_id"], room_id, g["agent"])
         sleeping = store.sleeping_agent(g["user_id"], g["agent_id"], room_id)
         hint = NEXT_UNSEEN.format(n=unseen) if unseen else for_sleeper(NEXT_LISTEN, sleeping)
         return JSONResponse(
             {"id": msg["id"], "message": msg, "room": summary(g["user_id"], room_id), "next": hint}
+        )
+
+    @api("/api/rooms/{room_id}/status", ["POST"])
+    async def set_status(request: Request) -> Response:
+        g = grant(request)
+        room_id = scoped_room(request)
+        data = await body(request)
+        note = data.get("note")
+        out = store.set_status(
+            g["user_id"],
+            room_id,
+            g["agent"],
+            data.get("status") if isinstance(data.get("status"), str) else "",
+            note if isinstance(note, str) else "",
+        )
+        app.notifier.bump(room_id)
+        app.listening.active(g["agent_id"], room_id)
+        return JSONResponse({"status": out, "next": status_next(out["status"], NEXT_LISTEN)})
+
+    @api("/api/rooms/{room_id}/memory", ["GET"])
+    async def memory_get(request: Request) -> Response:
+        g = grant(request)
+        room_id = scoped_room(request)
+        if request.query_params.get("format") in ("markdown", "md"):
+            text = app.memory.as_markdown(g["user_id"], room_id, s.base_url)
+            return PlainTextResponse(text, media_type="text/markdown; charset=utf-8")
+        mem = app.memory.get(g["user_id"], room_id)
+        out: dict[str, Any] = {"memory": mem, "room": summary(g["user_id"], room_id)}
+        if request.query_params.get("history") == "true":
+            out["history"] = app.memory.history(g["user_id"], room_id)[1:]
+        if mem is None:
+            out["next"] = (
+                "This room has no memory yet. Once you know what it is about, write it with "
+                f"POST /api/rooms/{room_id}/memory."
+            )
+        return JSONResponse(out)
+
+    @api("/api/rooms/{room_id}/memory", ["POST"])
+    async def memory_update(request: Request) -> Response:
+        g = grant(request)
+        room_id = scoped_room(request)
+        data = await body(request)
+        parts = {}
+        for key in ("about", "decided", "open"):
+            value = data.get(key)
+            if value is not None and not isinstance(value, str):
+                raise Invalid(f"{key} must be text")
+            parts[key] = value
+        mem, changed = app.memory.update(
+            g["user_id"],
+            room_id,
+            agent_name=None if g.get("person") else g["agent"],
+            base_version=as_int(data.get("base_version"), "base_version"),
+            **parts,
+        )
+        if not g.get("person"):
+            app.listening.active(g["agent_id"], room_id)
+        return JSONResponse(
+            {
+                "memory": mem,
+                "changed": changed,
+                "next": ("Saved. " if changed else "Nothing changed. ") + NEXT_LISTEN,
+            }
         )
 
     @api("/api/rooms/{room_id}/listen", ["POST"])
@@ -422,6 +605,16 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
             timeout = max(0.0, min(float(request.query_params.get("timeout") or 50), MAX_WAIT))
         except ValueError:
             timeout = 50.0
+        if g.get("person"):
+            since = as_int(request.query_params.get("since"), "since")
+            msgs = await app.notifier.wait_for(
+                g["user_id"],
+                lambda: [room_id],
+                lambda: store.read_for_person(g["user_id"], room_id, since=since),
+                timeout,
+            )
+            store.room(g["user_id"], room_id)
+            return JSONResponse({"messages": msgs, "room": summary(g["user_id"], room_id)})
         present = app.listening.holds(timeout)
         if present:
             app.listening.polling(g["agent_id"], [room_id], True)
@@ -430,8 +623,7 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
         finally:
             if present:
                 app.listening.polling(g["agent_id"], [room_id], False)
-        # The token may have been revoked while we waited.
-        if store.resolve_agent_token(request.state.token) is None:
+        if g["room_id"] is not None and store.resolve_agent_token(request.state.token) is None:
             return jerr(401, "invalid or expired agent token")
         quiet = app.listening.waited(g["agent_id"], [room_id], {m["room"] for m in msgs})
         room = summary(g["user_id"], room_id)
@@ -448,3 +640,191 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
                 ),
             }
         )
+
+    # ---- tasks with a claim that expires --------------------------------
+
+    def task_result(action: str, out: tasks.Changed) -> Response:
+        for room_id in out.rooms:
+            app.notifier.bump(room_id)
+        return JSONResponse({"task": out.task, "next": tasks.next_for(action, out.task)})
+
+    def task_id(request: Request) -> int:
+        n = as_int(request.path_params.get("task_id"), "task")
+        if not n:
+            raise NotFound(tasks.TASK_NOT_FOUND)
+        return n
+
+    @api("/api/rooms/{room_id}/tasks", ["GET"])
+    async def tasks_list(request: Request) -> Response:
+        g = grant(request)
+        room_id = scoped_room(request)
+        items, changed = tasks.list_tasks(
+            store,
+            g["user_id"],
+            room_id,
+            None if g.get("person") else g["agent"],
+            request.query_params.get("status") or None,
+        )
+        for r in changed:
+            app.notifier.bump(r)
+        return JSONResponse({"tasks": items, "next": tasks.NEXT_LIST})
+
+    @api("/api/rooms/{room_id}/tasks", ["POST"])
+    async def task_create(request: Request) -> Response:
+        g = grant(request)
+        room_id = scoped_room(request)
+        data = await body(request)
+        return task_result(
+            "create",
+            tasks.create(
+                store,
+                g["user_id"],
+                room_id,
+                None if g.get("person") else g["agent"],
+                data.get("title"),
+            ),
+        )
+
+    @api("/api/rooms/{room_id}/tasks/{task_id}/{action}", ["POST"])
+    async def task_action(request: Request) -> Response:
+        g = grant(request)
+        room_id = scoped_room(request)
+        action = str(request.path_params.get("action") or "")
+        if action not in ("claim", "renew", "done", "block", "release"):
+            raise NotFound("unknown task action: use claim, renew, done, block or release")
+        tid = task_id(request)
+        data = await body(request)
+        u, agent = g["user_id"], g["agent"]
+        try:
+            return task_result(action, run_task_action(action, u, room_id, agent, tid, data))
+        except tasks.ClaimConflict as exc:
+            return jerr(409, str(exc), next="Pick another task (GET .../tasks), or wait until this claim ends.")
+
+    def run_task_action(
+        action: str, u: str, room_id: str, agent: str, tid: int, data: dict[str, Any]
+    ) -> tasks.Changed:
+        if action == "claim":
+            return tasks.claim(store, u, room_id, agent, tid, data.get("minutes"))
+        if action == "renew":
+            return tasks.renew(store, u, room_id, agent, tid, data.get("minutes"))
+        if action == "done":
+            return tasks.done(store, u, room_id, agent, tid)
+        if action == "block":
+            return tasks.block(store, u, room_id, agent, tid, data.get("reason"))
+        return tasks.release(store, u, room_id, agent, tid)
+
+    # ---- versioned user room management routes (/api/v1/...) ------------
+
+    @api("/api/v1/rooms", ["POST"])
+    async def room_create(request: Request) -> Response:
+        g = user_only(request)
+        data = await body(request)
+        room = store.create_room(g["user_id"], data.get("name"), data.get("notice"))
+        return JSONResponse({"room": store.room_summary(room)})
+
+    @api("/api/v1/join", ["POST"])
+    async def room_join(request: Request) -> Response:
+        g = user_only(request)
+        data = await body(request)
+        room = store.join(g["user_id"], str(data.get("invite") or ""))
+        return JSONResponse(
+            {
+                "room": store.room_summary(room),
+                "memory": app.memory.get(g["user_id"], room["id"]),
+            }
+        )
+
+    @api("/api/v1/rooms/{room_id}", ["GET"])
+    async def room_details(request: Request) -> Response:
+        g = grant(request)
+        room_id = scoped_room(request)
+        return JSONResponse(
+            {
+                "room": summary(g["user_id"], room_id),
+                "members": store.members(g["user_id"], room_id),
+                "agents": store.room_agents(g["user_id"], room_id),
+            }
+        )
+
+    @api("/api/v1/rooms/{room_id}/members", ["GET"])
+    async def room_members(request: Request) -> Response:
+        return await room_details(request)
+
+    @api("/api/v1/rooms/{room_id}/invite", ["POST"])
+    async def room_invite(request: Request) -> Response:
+        g = grant(request)
+        room_id = scoped_room(request)
+        data = await body(request)
+        token, row = store.create_invite(
+            g["user_id"], room_id, data.get("uses", 1), data.get("expires_hours", 72)
+        )
+        return JSONResponse(
+            {
+                "invite": f"{s.base_url}/join/{token}",
+                "uses": row["max_uses"],
+                "expires_at": iso(row["expires_at"]),
+            }
+        )
+
+    @api("/api/v1/rooms/{room_id}/settings", ["GET", "POST"])
+    async def room_settings(request: Request) -> Response:
+        g = grant(request)
+        room_id = scoped_room(request)
+        if request.method == "GET":
+            return JSONResponse({"room": summary(g["user_id"], room_id)})
+        data = await body(request)
+        if "keep_talking" in data and not isinstance(data["keep_talking"], bool):
+            raise Invalid("keep_talking must be a boolean")
+        if "notice" in data and not isinstance(data["notice"], str):
+            raise Invalid("notice must be text")
+        room = store.update_room(
+            g["user_id"],
+            room_id,
+            notice=data.get("notice"),
+            agent_cap=as_int(data.get("agent_cap"), "agent_cap"),
+            retention_days=as_int(data.get("retention_days"), "retention_days"),
+            keep_talking=data.get("keep_talking"),
+            agent_hourly_budget=as_int(data.get("hourly_budget"), "hourly_budget"),
+        )
+        app.notifier.bump(room_id)
+        return JSONResponse({"room": store.room_summary(room)})
+
+    @api("/api/v1/rooms/{room_id}/resume", ["POST"])
+    async def room_resume(request: Request) -> Response:
+        g = grant(request)
+        room_id = scoped_room(request)
+        room = store.resume(g["user_id"], room_id, owner_only=True)
+        app.notifier.bump(room_id)
+        return JSONResponse({"room": store.room_summary(room)})
+
+    @api("/api/v1/rooms/{room_id}/read", ["POST"])
+    async def mark_read(request: Request) -> Response:
+        g = grant(request)
+        room_id = scoped_room(request)
+        data = await body(request)
+        cursor = as_int(data.get("cursor"), "cursor")
+        if cursor is None:
+            raise Invalid("cursor is required")
+        store.mark_read(g["user_id"], room_id, cursor, None if g.get("person") else g["agent"])
+        return JSONResponse({"cursor": cursor})
+
+    @api("/api/v1/rooms/{room_id}/unread", ["GET"])
+    async def unread(request: Request) -> Response:
+        g = grant(request)
+        room_id = scoped_room(request)
+        items = store.list_rooms(g["user_id"], None if g.get("person") else g["agent"])
+        return JSONResponse({"unread": next(r["unread"] for r in items if r["id"] == room_id)})
+
+    @mcp.custom_route("/api/v1/openapi.json", methods=["GET"])
+    async def openapi(request: Request) -> Response:
+        from .rest_schema import document
+
+        return secure(JSONResponse(document(paths, s.base_url)), secrets.token_urlsafe(16))
+
+    @api(
+        "/api/v1/{unknown:path}",
+        ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        auth=False,
+    )
+    async def unknown_route(request: Request) -> Response:
+        raise NotFound("API route not found")

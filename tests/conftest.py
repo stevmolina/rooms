@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import socket
 import sqlite3
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-
-import logging
 
 import httpx
 import pytest
@@ -125,6 +125,12 @@ def live(tmp_path_factory: pytest.TempPathFactory) -> Live:
         cookie_secure=False,
         log_level="WARNING",
     )
+    with run_live(settings, port) as server:
+        yield server
+
+
+@contextmanager
+def run_live(settings: Settings, port: int):
     mcp = build_server(settings)
     config = uvicorn.Config(
         mcp.http_app(), host="127.0.0.1", port=port, log_level="warning", timeout_graceful_shutdown=1
@@ -139,9 +145,11 @@ def live(tmp_path_factory: pytest.TempPathFactory) -> Live:
         time.sleep(0.05)
     # Rate limits get their own test; keep them out of the way elsewhere.
     mcp.rooms_app.store.limits = {k: (100_000, w) for k, (_, w) in mcp.rooms_app.store.limits.items()}
-    yield Live(url=url, app=mcp.rooms_app, db_path=db_path)
-    server.should_exit = True
-    thread.join(timeout=5)
+    try:
+        yield Live(url=settings.base_url, app=mcp.rooms_app, db_path=settings.db_path)
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)
 
 
 async def make_room(live: Live, owner: str, name: str = "Test room", notice: str = "") -> str:
