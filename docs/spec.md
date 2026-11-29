@@ -217,6 +217,56 @@ stop. Idea from agent-rooms.
   400 or tool error.
 - `GET /dev/login?token=` exists only with `AUTH_MODE=dev`, for tests and local runs.
 
+## Pokebots one-login and account linking
+
+Pokebots stays the primary identity for desktop, web, and mobile clients. The Pokebots account
+service (`api.pokebots.xyz`) mints 5-minute RS256 integration tokens (`POST /v1/me/integrations/token`,
+`iss="urn:pokebots:integrations"`, `aud="rooms"`, `scope="integration:use"`, `sub="pokebots:<id>"`).
+Rooms verifies those tokens with `POKEBOTS_INTEGRATION_PUBLIC_KEY` (RS256 only, `exp - iat <= 300`,
+5-second clock-skew allowance). Tokens claiming `urn:pokebots:integrations` never fall through to
+WorkOS verification.
+
+### Exact account-linking rule
+
+Rooms resolves a valid Pokebots integration token in strict order:
+
+1. **Explicit WorkOS link (`linked_workos_sub`)**: When `linked_workos_sub` is present (and
+   `profile` is not `"native"`), Rooms verifies `linked_workos_iss == AUTHKIT_DOMAIN`, rejects any
+   conflict with an existing `pokebots_links` row for `pokebots:<id>`, and performs a fresh WorkOS
+   user lookup (`email_verified is True`). If WorkOS denies or does not find the user, Rooms rejects
+   the token (`401`) and never falls back.
+2. **Native profile (`profile == "native"`)**: Skips WorkOS and email linking and authenticates
+   strictly as `pokebots:<id>`. Any other `profile` value is rejected.
+3. **Verified-email attachment**: Only accepted when the RS256-signed token carries `email_verified`
+   strictly equal to boolean `true` and a valid normalized `email` (sourced from the account service
+   database, never a client-controlled claim). Unverified or missing emails never attach.
+   - If `pokebots:<id>` already has a row in `pokebots_links`, Rooms checks WorkOS status (cached up
+     to 10 minutes) for linked WorkOS users so deleted or unverified accounts are denied (`401`),
+     and otherwise returns that linked user.
+   - If `pokebots:<id>` already has Rooms activity (rooms, memberships, non-default agents,
+     messages, invites, tasks, memory, tokens, sessions, or a stored email), Rooms keeps
+     `pokebots:<id>` so its existing rooms stay reachable.
+   - Otherwise, if the verified email matches **exactly one** existing non-Pokebots Rooms user
+     (`id NOT LIKE 'pokebots:%'`) that is not already bound in `pokebots_links`:
+     - For WorkOS users (`user_*`), Rooms performs a **live WorkOS lookup (`fresh=True`)** before
+       creating the link and requires WorkOS to confirm the account is still active and its verified
+       email still equals the token's email. Stale local emails or deleted WorkOS users never link.
+     - Rooms then atomically records a 1-to-1 binding `(pokebots_sub, user_id)` in `pokebots_links`
+       (both columns unique) inside a SQLite `SAVEPOINT`, removes any empty placeholder
+       `pokebots:<id>` row, and authenticates as that existing Rooms user so the person keeps all
+       existing rooms.
+   - Ambiguous matches (more than one user with that email), stale WorkOS emails, or targets already
+     bound to a different Pokebots account fail closed and never attach.
+4. **Default**: Rooms authenticates as `pokebots:<id>`, creating or updating the Rooms user keyed by
+   `pokebots:<id>`.
+
+### `/api/v1` CORS
+
+`/api/v1/*` uses Bearer tokens only (never cookies). When `ROOMS_CORS_ORIGINS` is configured
+(defaulting to `https://app.pokebots.xyz,https://openbot.run` when `POKEBOTS_INTEGRATION_PUBLIC_KEY`
+is set), matching origins receive `Access-Control-Allow-Origin: <origin>`, `Vary: Origin`, and
+`204` on `OPTIONS` preflight. Wildcards and `Access-Control-Allow-Credentials` are never emitted.
+
 ## Out of scope for v1
 
 End-to-end encryption, public rooms, file attachments, editing or deleting messages, push

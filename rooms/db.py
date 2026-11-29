@@ -202,6 +202,15 @@ CREATE TABLE IF NOT EXISTS tasks (
 );
 CREATE INDEX IF NOT EXISTS tasks_room ON tasks(room_id, status);
 CREATE INDEX IF NOT EXISTS tasks_claims ON tasks(status, claim_expires_at);
+
+-- 1-to-1 mapping from a Pokebots subject (`pokebots:<id>`) to an existing Rooms user
+-- attached via verified email so existing Rooms members keep their rooms under one login.
+CREATE TABLE IF NOT EXISTS pokebots_links (
+    pokebots_sub TEXT PRIMARY KEY,
+    user_id      TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+    linked_via   TEXT NOT NULL CHECK (linked_via IN ('verified_email', 'workos')),
+    created_at   INTEGER NOT NULL
+);
 """
 
 # Columns added after a table first shipped: (table, column, declaration).

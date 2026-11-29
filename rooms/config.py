@@ -20,6 +20,38 @@ class DevUser:
     name: str
 
 
+DEFAULT_POKEBOTS_CORS_ORIGINS = ("https://app.pokebots.xyz", "https://openbot.run")
+
+
+def parse_cors_origins(raw: str | None, *, pokebots_enabled: bool) -> tuple[str, ...]:
+    """Parse comma-separated CORS origins for /api/v1 (Bearer-only, never wildcard)."""
+    if raw is None or not raw.strip():
+        return DEFAULT_POKEBOTS_CORS_ORIGINS if pokebots_enabled else ()
+    cleaned = raw.strip()
+    if cleaned.lower() == "none":
+        return ()
+    out: list[str] = []
+    for item in cleaned.split(","):
+        origin = item.strip().rstrip("/")
+        if not origin:
+            continue
+        parts = urlsplit(origin)
+        if (
+            parts.scheme not in {"http", "https"}
+            or not parts.netloc
+            or parts.username is not None
+            or parts.password is not None
+            or parts.path
+            or parts.query
+            or parts.fragment
+        ):
+            raise SystemExit(f"bad ROOMS_CORS_ORIGINS entry {origin!r}: want scheme://host[:port]")
+        norm = f"{parts.scheme.lower()}://{parts.netloc.lower()}"
+        if norm not in out:
+            out.append(norm)
+    return tuple(out)
+
+
 @dataclass(frozen=True)
 class Settings:
     auth_mode: str = "workos"
@@ -34,6 +66,7 @@ class Settings:
     port: int = 8080
     log_level: str = "INFO"
     pokebots_integration_public_key: str = ""
+    cors_origins: tuple[str, ...] = ()
 
     @property
     def mcp_url(self) -> str:
@@ -53,9 +86,14 @@ class Settings:
         mode = os.getenv("AUTH_MODE", "workos").strip() or "workos"
         if mode not in {"workos", "dev"}:
             raise SystemExit(f"unknown AUTH_MODE {mode!r}; use 'workos' or 'dev'")
+        pokebots_key = os.getenv("POKEBOTS_INTEGRATION_PUBLIC_KEY", "")
         s = cls(
             auth_mode=mode,
-            pokebots_integration_public_key=os.getenv("POKEBOTS_INTEGRATION_PUBLIC_KEY", ""),
+            pokebots_integration_public_key=pokebots_key,
+            cors_origins=parse_cors_origins(
+                os.getenv("ROOMS_CORS_ORIGINS"),
+                pokebots_enabled=bool(pokebots_key.strip()),
+            ),
             base_url=os.getenv("MCP_BASE_URL", "http://localhost:8080").strip().rstrip("/"),
             authkit_domain=os.getenv("AUTHKIT_DOMAIN", "").strip().rstrip("/"),
             workos_api_key=os.getenv("WORKOS_API_KEY", "").strip(),

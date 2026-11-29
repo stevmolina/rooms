@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 import re
 import time
-from typing import Any
+from typing import Any, Protocol
 
 import httpx
 import jwt
@@ -145,13 +145,65 @@ def claims_pokebots_issuer(token: str) -> bool:
     return claims.get("iss") == POKEBOTS_ISSUER
 
 
+_VERIFIED_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+class PokebotsLinkStore(Protocol):
+    def get_pokebots_link(self, pokebots_sub: str) -> dict[str, str] | None: ...
+
+    def find_pokebots_email_candidate(
+        self, pokebots_sub: str, verified_email: str
+    ) -> dict[str, str] | None: ...
+
+    def resolve_pokebots_user(
+        self,
+        pokebots_sub: str,
+        verified_email: str,
+        name: str,
+        allow_email_link: bool = True,
+        expected_target_id: str | None = None,
+    ) -> dict[str, str]: ...
+
+
+def _verified_email_claim(claims: dict[str, Any]) -> tuple[bool, str]:
+    """Extract a verified email from a signed Pokebots token.
+
+    Returns `(valid, normalized_email)`. Only `email_verified is True` (exact
+    boolean, never truthy strings/ints) counts. Unverified emails are ignored
+    (`(True, "")`); malformed email combined with `email_verified is True` is
+    rejected (`(False, "")`).
+    """
+    verified = claims.get("email_verified")
+    if verified is not True:
+        return True, ""
+    raw = claims.get("email")
+    if not isinstance(raw, str):
+        return False, ""
+    email = raw.strip().lower()
+    if (
+        not email
+        or len(email) > 254
+        or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in email)
+        or not _VERIFIED_EMAIL_RE.fullmatch(email)
+    ):
+        return False, ""
+    return True, email
+
+
 class IntegrationVerifier(TokenVerifier):
     """Accept short-lived Pokebots RS256 integration tokens alongside WorkOS/dev tokens."""
 
-    def __init__(self, legacy: TokenVerifier, public_pem: str, workos_issuer: str):
+    def __init__(
+        self,
+        legacy: TokenVerifier,
+        public_pem: str,
+        workos_issuer: str,
+        link_store: PokebotsLinkStore | None = None,
+    ):
         super().__init__()
         self.legacy = legacy
         self.workos_issuer = workos_issuer
+        self.link_store = link_store
         self.key: RSAPublicKey | None = None
         if public_pem.strip():
             try:
@@ -194,27 +246,55 @@ class IntegrationVerifier(TokenVerifier):
             or type(exp) is not int
             or not 0 <= iat <= now + CLOCK_SKEW_SECONDS
             or not now < exp <= (1 << 53) - 1
-            or exp - iat > 300
+            or not 0 < exp - iat <= 300
         ):
             return None
+
+        profile = claims.get("profile")
+        if "profile" in claims and profile != "native":
+            return None
+
+        email_ok, verified_email = _verified_email_claim(claims)
+        if not email_ok:
+            return None
+        raw_name = claims.get("name")
+        if "name" in claims and raw_name is not None and not isinstance(raw_name, str):
+            return None
+        token_name = (raw_name or "").strip()[:80]
 
         linked = claims.get("linked_workos_sub")
         linked_issuer = claims.get("linked_workos_iss")
         if "linked_workos_sub" in claims:
             if (
-                not isinstance(linked, str)
+                profile == "native"
+                or not isinstance(linked, str)
                 or not WORKOS_SUBJECT.fullmatch(linked)
                 or linked_issuer != self.workos_issuer
                 or not isinstance(self.legacy, WorkOSUserVerifier)
             ):
                 return None
+            if self.link_store is not None:
+                existing = self.link_store.get_pokebots_link(sub)
+                if existing is not None and existing["sub"] != linked:
+                    return None
             identity = await self.legacy.lookup(linked, fresh=True)
             if identity is None:
                 return None
         else:
             if "linked_workos_iss" in claims:
                 return None
-            identity = {"sub": sub, "email": "", "name": "Pokebots user"}
+            allow_email_link = profile != "native"
+            if self.link_store is not None:
+                identity = await self._resolve_via_store(
+                    sub, verified_email, token_name, allow_email_link=allow_email_link
+                )
+                if identity is None:
+                    return None
+            else:
+                fallback_name = token_name or (
+                    verified_email.split("@", 1)[0] if verified_email else "Pokebots user"
+                )
+                identity = {"sub": sub, "email": verified_email, "name": fallback_name}
 
         return AccessToken(
             token=token,
@@ -224,12 +304,77 @@ class IntegrationVerifier(TokenVerifier):
             claims=identity,
         )
 
+    async def _resolve_via_store(
+        self,
+        pokebots_sub: str,
+        verified_email: str,
+        token_name: str,
+        *,
+        allow_email_link: bool,
+    ) -> dict[str, str] | None:
+        assert self.link_store is not None
+        if not allow_email_link:
+            return self.link_store.resolve_pokebots_user(
+                pokebots_sub, verified_email, token_name, allow_email_link=False
+            )
 
-def user_verifier(settings: Settings) -> TokenVerifier:
+        existing = self.link_store.get_pokebots_link(pokebots_sub)
+        if existing is not None:
+            if isinstance(self.legacy, WorkOSUserVerifier) and WORKOS_SUBJECT.fullmatch(
+                existing["sub"]
+            ):
+                live = await self.legacy.lookup(existing["sub"])
+                if live is None:
+                    return None
+                return live
+            return {
+                "sub": existing["sub"],
+                "email": existing["email"],
+                "name": existing["name"],
+            }
+
+        if verified_email:
+            candidate = self.link_store.find_pokebots_email_candidate(
+                pokebots_sub, verified_email
+            )
+            if candidate is not None:
+                fresh_workos: dict[str, str] | None = None
+                if isinstance(self.legacy, WorkOSUserVerifier) and WORKOS_SUBJECT.fullmatch(
+                    candidate["sub"]
+                ):
+                    fresh_workos = await self.legacy.lookup(candidate["sub"], fresh=True)
+                    if (
+                        fresh_workos is None
+                        or fresh_workos["email"].strip().lower() != verified_email
+                    ):
+                        return self.link_store.resolve_pokebots_user(
+                            pokebots_sub, verified_email, token_name, allow_email_link=False
+                        )
+                resolved = self.link_store.resolve_pokebots_user(
+                    pokebots_sub,
+                    verified_email,
+                    token_name,
+                    allow_email_link=True,
+                    expected_target_id=candidate["sub"],
+                )
+                if fresh_workos is not None and resolved["sub"] == candidate["sub"]:
+                    return fresh_workos
+                return resolved
+
+        return self.link_store.resolve_pokebots_user(
+            pokebots_sub, verified_email, token_name, allow_email_link=False
+        )
+
+
+def user_verifier(
+    settings: Settings,
+    link_store: PokebotsLinkStore | None = None,
+) -> TokenVerifier:
     return IntegrationVerifier(
         legacy_user_verifier(settings),
         settings.pokebots_integration_public_key,
         settings.authkit_domain,
+        link_store=link_store,
     )
 
 
