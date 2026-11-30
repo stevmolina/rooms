@@ -393,6 +393,36 @@ def register_tools(mcp: FastMCP, app: App) -> None:
 
     @mcp.tool(
         description=(
+            "Open your project room for a repo, creating it on first use. All of your agents in "
+            "that repo share it. Returns the room and its latest messages without moving your "
+            "read cursor."
+        )
+    )
+    async def project_room(
+        key: Annotated[
+            str,
+            Field(
+                description="Repo name or git remote, e.g. 'pokebots' or 'stevmolina/pokebots'."
+                " Same key, same room, for all your agents."
+            ),
+        ],
+        since: Annotated[
+            int | None,
+            Field(description="Only messages with an id above this. Leave out for the latest ones.", ge=0, le=MAX_ID),
+        ] = None,
+        limit: Annotated[int | None, Field(description="How many messages (1-50, default 20).", ge=1, le=50)] = None,
+    ) -> dict[str, Any]:
+        with _errors():
+            user = caller()
+            out = store.project_room(user["id"], key, since=since, limit=limit or 20)
+            out["next"] = (
+                "This is your project room. Read the messages, then use send with this room id to post."
+                " Check in with send(..., checkin=true) when you start work."
+            )
+            return out
+
+    @mcp.tool(
+        description=(
             "Create an invite link for a room you own. Give the link to a person; they open it, "
             "sign in and press Join, or their agent passes it to room_join. Owner only."
         )
@@ -443,10 +473,19 @@ def register_tools(mcp: FastMCP, app: App) -> None:
         mentions: Annotated[
             list[str] | None, Field(description="Extra names to mention (besides @name in the body).")
         ] = None,
+        checkin: Annotated[
+            bool,
+            Field(
+                description="A short 'started work' line in a project room (up to 500 characters)."
+                " It does not count toward the loop cap and does not wake other agents."
+            ),
+        ] = False,
     ) -> dict[str, Any]:
         with _errors():
             user = caller()
-            msg = store.send(user["id"], room, body, agent_name=agent, thread=thread, mentions=mentions)
+            msg = store.send(
+                user["id"], room, body, agent_name=agent, thread=thread, mentions=mentions, checkin=checkin
+            )
             app.notifier.bump(room)
             listening.active(store.agent(user["id"], agent)["id"], room)
             unseen = store.unread_for_agent(user["id"], room, agent)

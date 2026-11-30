@@ -13,6 +13,7 @@ FIELDS = {
         "body": "string",
         "thread": "integer",
         "mentions": "array",
+        "checkin": "boolean",
         "status": "string",
         "status_note": "string",
     },
@@ -36,6 +37,8 @@ FIELDS = {
     "contacts_add": {"email": "string"},
     "room_invite_user": {"user_id": "string"},
     "agent_opt_in_set": {"agent": "string", "allow_contacts": "boolean"},
+    "project_room": {"key": "string", "since": "integer", "limit": "integer"},
+    "machine_tokens_create": {"name": "string"},
 }
 REQUIRED = {
     "room_create": ["name"],
@@ -47,6 +50,8 @@ REQUIRED = {
     "contacts_add": ["email"],
     "room_invite_user": ["user_id"],
     "agent_opt_in_set": ["agent", "allow_contacts"],
+    "project_room": ["key"],
+    "machine_tokens_create": ["name"],
 }
 QUERIES = {
     "read": {"since": "integer", "thread": "integer", "limit": "integer"},
@@ -145,7 +150,7 @@ def document(routes: dict[str, Any], base_url: str) -> dict[str, Any]:
         "info": {
             "title": "Rooms REST API",
             "version": "1.0.0",
-            "description": "User bearer tokens access member rooms. ra_ tokens remain restricted to their granted agent and room. Task actions: claim, renew, done, block, release. Owner operations retain the MCP rules.",
+            "description": "User bearer tokens and rm_ machine tokens access member rooms. ra_ tokens remain restricted to their granted agent and room. Task actions: claim, renew, done, block, release. Owner operations retain the MCP rules.",
         },
         "servers": [{"url": base_url}],
         "security": [{"BearerAuth": []}],
