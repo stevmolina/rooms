@@ -53,6 +53,9 @@ AGENT_TOKEN_DAYS = 30
 MAX_AGENT_TOKENS = 20
 MAX_EXPLICIT_CONTACTS = 500
 MAX_PENDING_USER_INVITES_PER_ROOM = 100
+# Fixed window for a direct user invite. Same default as a link invite, and
+# inside the 30-day maximum. The client cannot choose a longer one.
+USER_INVITE_HOURS = 72
 MAX_AGENT_OPT_INS = 50
 EMAIL_MAX = 254
 CONTACT_QUERY_MAX = 120
@@ -906,6 +909,13 @@ class Store:
                 "INSERT INTO members (room_id, user_id, role, joined_at) VALUES (?, ?, 'member', ?)",
                 (room_id, user_id, self.now()),
             )
+        # A link join closes a direct invite for this person, so the old invite
+        # cannot still be accepted after they are already in the room.
+        c.execute(
+            "UPDATE room_user_invites SET status = 'revoked', responded_at = ?"
+            " WHERE room_id = ? AND invitee_user_id = ? AND status = 'pending'",
+            (self.now(), room_id, user_id),
+        )
         return self._room(c, user_id, room_id)
 
     # ---- messages ----------------------------------------------------
@@ -1877,15 +1887,21 @@ class Store:
             self._rate(user_id, "contact_add")
             matches = c.execute(
                 "SELECT id, name, email FROM users"
-                " WHERE lower(trim(email)) = ? AND trim(email) != ''"
-                " ORDER BY CASE WHEN id NOT LIKE 'pokebots:%' THEN 0 ELSE 1 END, created_at ASC",
+                " WHERE lower(trim(email)) = ? AND trim(email) != ''",
                 (cleaned,),
             ).fetchall()
             if not matches:
                 raise NotFound("user not found")
-            if any(m["id"] == user_id for m in matches):
+            # Same closed rule as Pokebots linking: prefer a non-Pokebots account,
+            # then require exactly one. Two stale rows with one email must not
+            # pick the oldest. Ambiguous and missing look the same to the caller.
+            preferred = [m for m in matches if not str(m["id"]).startswith("pokebots:")]
+            pool = preferred or list(matches)
+            if len(pool) != 1:
+                raise NotFound("user not found")
+            target = pool[0]
+            if target["id"] == user_id:
                 raise Invalid("cannot add yourself as a contact")
-            target = matches[0]
             target_id = target["id"]
             already = c.execute(
                 "SELECT 1 FROM contacts WHERE user_id = ? AND contact_user_id = ?",
@@ -1958,10 +1974,15 @@ class Store:
             ).fetchone():
                 raise Conflict("user is already a member of this room")
             existing = c.execute(
-                "SELECT id, status, created_at FROM room_user_invites"
+                "SELECT id, status, created_at, expires_at FROM room_user_invites"
                 " WHERE room_id = ? AND invitee_user_id = ? AND status = 'pending'",
                 (room_id, target_id),
             ).fetchone()
+            # The unique index is on every pending row, even one past its expiry.
+            # Retire the expired row in this same transaction before inserting.
+            if existing and int(existing["expires_at"]) <= now:
+                self._mark_user_invite_expired(c, existing["id"], now)
+                existing = None
             if existing:
                 return {
                     "id": existing["id"],
@@ -1975,22 +1996,25 @@ class Store:
                     },
                     "status": existing["status"],
                     "created_at": iso(existing["created_at"]),
+                    "expires_at": iso(existing["expires_at"]),
                     "already_pending": True,
                 }
             pending_count = c.execute(
-                "SELECT COUNT(*) FROM room_user_invites WHERE room_id = ? AND status = 'pending'",
-                (room_id,),
+                "SELECT COUNT(*) FROM room_user_invites"
+                " WHERE room_id = ? AND status = 'pending' AND expires_at > ?",
+                (room_id, now),
             ).fetchone()[0]
             if pending_count >= MAX_PENDING_USER_INVITES_PER_ROOM:
                 raise Invalid(
                     f"this room already has {MAX_PENDING_USER_INVITES_PER_ROOM} pending user invites"
                 )
             invite_id = f"inv_{secrets.token_urlsafe(12)}"
+            expires_at = now + USER_INVITE_HOURS * 3600
             c.execute(
                 "INSERT INTO room_user_invites"
-                " (id, room_id, inviter_user_id, invitee_user_id, status, created_at)"
-                " VALUES (?, ?, ?, ?, 'pending', ?)",
-                (invite_id, room_id, user_id, target_id, now),
+                " (id, room_id, inviter_user_id, invitee_user_id, status, created_at, expires_at)"
+                " VALUES (?, ?, ?, ?, 'pending', ?, ?)",
+                (invite_id, room_id, user_id, target_id, now, expires_at),
             )
             return {
                 "id": invite_id,
@@ -2004,22 +2028,25 @@ class Store:
                 },
                 "status": "pending",
                 "created_at": iso(now),
+                "expires_at": iso(expires_at),
                 "already_pending": False,
             }
 
     def list_pending_user_invites(self, user_id: str) -> list[dict[str, Any]]:
-        """List pending incoming room invites for `user_id`."""
+        """List pending incoming room invites for `user_id` that have not expired."""
+        now = self.now()
         with self.db.read() as c:
             rows = c.execute(
                 "SELECT i.id, i.room_id, r.name AS room_name, i.inviter_user_id,"
-                " u.name AS inviter_name, i.status, i.created_at"
+                " u.name AS inviter_name, i.status, i.created_at, i.expires_at"
                 " FROM room_user_invites i"
                 " JOIN rooms r ON r.id = i.room_id"
                 " JOIN users u ON u.id = i.inviter_user_id"
                 " LEFT JOIN members m ON m.room_id = i.room_id AND m.user_id = i.invitee_user_id"
-                " WHERE i.invitee_user_id = ? AND i.status = 'pending' AND m.user_id IS NULL"
+                " WHERE i.invitee_user_id = ? AND i.status = 'pending' AND i.expires_at > ?"
+                " AND m.user_id IS NULL"
                 " ORDER BY i.created_at DESC, i.id DESC",
-                (user_id,),
+                (user_id, now),
             ).fetchall()
             return [
                 {
@@ -2034,110 +2061,153 @@ class Store:
                     },
                     "status": r["status"],
                     "created_at": iso(r["created_at"]),
+                    "expires_at": iso(r["expires_at"]),
                 }
                 for r in rows
             ]
+
+    @staticmethod
+    def _mark_user_invite_expired(c: sqlite3.Connection, invite_id: str, now: int) -> None:
+        c.execute(
+            "UPDATE room_user_invites SET status = 'expired', responded_at = ?"
+            " WHERE id = ? AND status = 'pending' AND expires_at <= ?",
+            (now, invite_id, now),
+        )
+
+    def _load_user_invite(
+        self, c: sqlite3.Connection, invite_id: str, user_id: str
+    ) -> sqlite3.Row:
+        row = c.execute(
+            "SELECT i.id, i.room_id, i.inviter_user_id, i.status, i.created_at, i.expires_at,"
+            " r.name AS room_name, u.name AS inviter_name"
+            " FROM room_user_invites i"
+            " JOIN rooms r ON r.id = i.room_id"
+            " JOIN users u ON u.id = i.inviter_user_id"
+            " WHERE i.id = ? AND i.invitee_user_id = ?",
+            (invite_id, user_id),
+        ).fetchone()
+        if not row:
+            raise NotFound("invite not found")
+        return row
+
+    @staticmethod
+    def _user_invite_json(row: sqlite3.Row, status: str, responded_at: int | None) -> dict[str, Any]:
+        return {
+            "id": row["id"],
+            "room_id": row["room_id"],
+            "room_name": row["room_name"],
+            "inviter": {
+                "id": row["inviter_user_id"],
+                "name": row["inviter_name"],
+                "tag": user_tag(row["inviter_user_id"]),
+                "label": person_label(row["inviter_name"], row["inviter_user_id"]),
+            },
+            "status": status,
+            "created_at": iso(row["created_at"]),
+            "expires_at": iso(row["expires_at"]),
+            "responded_at": iso(responded_at),
+        }
 
     def accept_user_invite(self, user_id: str, invite_id: str) -> dict[str, Any]:
         """Accept a pending room invite, making the invitee a member of the room."""
         if not isinstance(invite_id, str) or not invite_id.strip():
             raise Invalid("invite_id is required")
         now = self.now()
+        expired = False
         with self.db.tx() as c:
             self._rate(user_id, "invite_respond")
-            row = c.execute(
-                "SELECT i.id, i.room_id, i.inviter_user_id, i.status, i.created_at,"
-                " r.name AS room_name, u.name AS inviter_name"
-                " FROM room_user_invites i"
-                " JOIN rooms r ON r.id = i.room_id"
-                " JOIN users u ON u.id = i.inviter_user_id"
-                " WHERE i.id = ? AND i.invitee_user_id = ?",
-                (invite_id.strip(), user_id),
-            ).fetchone()
-            if not row:
-                raise NotFound("invite not found")
+            row = self._load_user_invite(c, invite_id.strip(), user_id)
             if row["status"] != "pending":
                 raise Conflict("invite was already responded to")
-            room_id = row["room_id"]
-            already_member = c.execute(
-                "SELECT 1 FROM members WHERE room_id = ? AND user_id = ?", (room_id, user_id)
-            ).fetchone()
-            if not already_member:
-                self._check_membership_cap(c, user_id)
-                c.execute(
-                    "INSERT INTO members (room_id, user_id, role, joined_at)"
-                    " VALUES (?, ?, 'member', ?)",
-                    (room_id, user_id, now),
+            if int(row["expires_at"]) <= now:
+                # Commit the expiry, then answer 404. Raising inside the
+                # transaction would roll the status change back.
+                self._mark_user_invite_expired(c, row["id"], now)
+                expired = True
+            else:
+                room_id = row["room_id"]
+                already_member = c.execute(
+                    "SELECT 1 FROM members WHERE room_id = ? AND user_id = ?", (room_id, user_id)
+                ).fetchone()
+                if not already_member:
+                    self._check_membership_cap(c, user_id)
+                    c.execute(
+                        "INSERT INTO members (room_id, user_id, role, joined_at)"
+                        " VALUES (?, ?, 'member', ?)",
+                        (room_id, user_id, now),
+                    )
+                cur = c.execute(
+                    "UPDATE room_user_invites SET status = 'accepted', responded_at = ?"
+                    " WHERE id = ? AND status = 'pending'",
+                    (now, row["id"]),
                 )
-            cur = c.execute(
-                "UPDATE room_user_invites SET status = 'accepted', responded_at = ?"
-                " WHERE id = ? AND status = 'pending'",
-                (now, row["id"]),
-            )
-            if cur.rowcount == 0:
-                raise Conflict("invite was already responded to")
-            room = self._room(c, user_id, room_id)
-            return {
-                "room": self.room_summary(room),
-                "invite": {
-                    "id": row["id"],
-                    "room_id": room_id,
-                    "room_name": row["room_name"],
-                    "inviter": {
-                        "id": row["inviter_user_id"],
-                        "name": row["inviter_name"],
-                        "tag": user_tag(row["inviter_user_id"]),
-                        "label": person_label(row["inviter_name"], row["inviter_user_id"]),
-                    },
-                    "status": "accepted",
-                    "created_at": iso(row["created_at"]),
-                    "responded_at": iso(now),
-                },
-            }
+                if cur.rowcount == 0:
+                    raise Conflict("invite was already responded to")
+                room = self._room(c, user_id, room_id)
+                result = {
+                    "room": self.room_summary(room),
+                    "invite": self._user_invite_json(row, "accepted", now),
+                }
+        if expired:
+            raise NotFound("invite not found")
+        return result
 
     def decline_user_invite(self, user_id: str, invite_id: str) -> dict[str, Any]:
         """Decline a pending room invite without joining the room."""
         if not isinstance(invite_id, str) or not invite_id.strip():
             raise Invalid("invite_id is required")
         now = self.now()
+        expired = False
         with self.db.tx() as c:
             self._rate(user_id, "invite_respond")
+            row = self._load_user_invite(c, invite_id.strip(), user_id)
+            if row["status"] != "pending":
+                raise Conflict("invite was already responded to")
+            if int(row["expires_at"]) <= now:
+                self._mark_user_invite_expired(c, row["id"], now)
+                expired = True
+            else:
+                cur = c.execute(
+                    "UPDATE room_user_invites SET status = 'declined', responded_at = ?"
+                    " WHERE id = ? AND status = 'pending'",
+                    (now, row["id"]),
+                )
+                if cur.rowcount == 0:
+                    raise Conflict("invite was already responded to")
+                result = {"invite": self._user_invite_json(row, "declined", now)}
+        if expired:
+            raise NotFound("invite not found")
+        return result
+
+    def revoke_user_invite(self, user_id: str, room_id: str, invite_id: str) -> None:
+        """Owner withdraws a live direct invite. Does not spend the invite rate limit."""
+        if not isinstance(invite_id, str) or not invite_id.strip():
+            raise Invalid("invite_id is required")
+        now = self.now()
+        expired = False
+        with self.db.tx() as c:
+            room = self._owner_room(c, user_id, room_id, "revoke invites")
             row = c.execute(
-                "SELECT i.id, i.room_id, i.inviter_user_id, i.status, i.created_at,"
-                " r.name AS room_name, u.name AS inviter_name"
-                " FROM room_user_invites i"
-                " JOIN rooms r ON r.id = i.room_id"
-                " JOIN users u ON u.id = i.inviter_user_id"
-                " WHERE i.id = ? AND i.invitee_user_id = ?",
-                (invite_id.strip(), user_id),
+                "SELECT id, status, expires_at FROM room_user_invites WHERE id = ? AND room_id = ?",
+                (invite_id.strip(), room["id"]),
             ).fetchone()
             if not row:
                 raise NotFound("invite not found")
             if row["status"] != "pending":
                 raise Conflict("invite was already responded to")
-            cur = c.execute(
-                "UPDATE room_user_invites SET status = 'declined', responded_at = ?"
-                " WHERE id = ? AND status = 'pending'",
-                (now, row["id"]),
-            )
-            if cur.rowcount == 0:
-                raise Conflict("invite was already responded to")
-            return {
-                "invite": {
-                    "id": row["id"],
-                    "room_id": row["room_id"],
-                    "room_name": row["room_name"],
-                    "inviter": {
-                        "id": row["inviter_user_id"],
-                        "name": row["inviter_name"],
-                        "tag": user_tag(row["inviter_user_id"]),
-                        "label": person_label(row["inviter_name"], row["inviter_user_id"]),
-                    },
-                    "status": "declined",
-                    "created_at": iso(row["created_at"]),
-                    "responded_at": iso(now),
-                }
-            }
+            if int(row["expires_at"]) <= now:
+                self._mark_user_invite_expired(c, row["id"], now)
+                expired = True
+            else:
+                cur = c.execute(
+                    "UPDATE room_user_invites SET status = 'revoked', responded_at = ?"
+                    " WHERE id = ? AND status = 'pending'",
+                    (now, row["id"]),
+                )
+                if cur.rowcount == 0:
+                    raise Conflict("invite was already responded to")
+        if expired:
+            raise NotFound("invite not found")
 
     def list_agent_opt_ins(self, user_id: str) -> list[dict[str, Any]]:
         """List per-agent contact invite opt-in preferences for `user_id`."""

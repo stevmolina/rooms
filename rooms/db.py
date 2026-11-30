@@ -230,8 +230,9 @@ CREATE TABLE IF NOT EXISTS room_user_invites (
     inviter_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     invitee_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     status          TEXT NOT NULL DEFAULT 'pending'
-                    CHECK (status IN ('pending', 'accepted', 'declined')),
+                    CHECK (status IN ('pending', 'accepted', 'declined', 'revoked', 'expired')),
     created_at      INTEGER NOT NULL,
+    expires_at      INTEGER NOT NULL,
     responded_at    INTEGER,
     CHECK (inviter_user_id != invitee_user_id)
 );
@@ -256,6 +257,10 @@ MIGRATIONS: list[tuple[str, str, str]] = [
     ("rooms", "keep_talking", "INTEGER NOT NULL DEFAULT 0"),
     ("rooms", "agent_hourly_budget", "INTEGER NOT NULL DEFAULT 120"),
     ("messages", "system", "INTEGER NOT NULL DEFAULT 0"),
+    # Direct invites shipped in this branch without an expiry. A local database
+    # created from that commit gains the column here. 0 is already in the past,
+    # so those leftover pending rows are expired. Production never had the table.
+    ("room_user_invites", "expires_at", "INTEGER NOT NULL DEFAULT 0"),
 ]
 
 

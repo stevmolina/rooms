@@ -293,7 +293,7 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
                                 )
                                 if request.url.path == "/api/v1/me" or request.url.path.startswith(
                                     ("/api/v1/me/", "/api/v1/contacts", "/api/v1/invites")
-                                ) or request.url.path.endswith("/invites/user"):
+                                ) or "/invites/user" in request.url.path:
                                     grant = {
                                         "user_id": user["id"],
                                         "agent": "Rooms API",
@@ -913,6 +913,16 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
         data = await body(request)
         invite = store.create_user_invite(g["user_id"], room_id, data.get("user_id"))
         return JSONResponse({"invite": invite})
+
+    @api("/api/v1/rooms/{room_id}/invites/user/{invite_id}/revoke", ["POST"])
+    async def room_invite_user_revoke(request: Request) -> Response:
+        g = user_only(request)
+        store.revoke_user_invite(
+            g["user_id"],
+            scoped_room(request),
+            str(request.path_params.get("invite_id") or ""),
+        )
+        return JSONResponse({"revoked": True})
 
     @api("/api/v1/invites", ["GET"])
     async def invites_list(request: Request) -> Response:

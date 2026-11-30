@@ -248,6 +248,7 @@ async def test_agent_tokens_forbidden_on_step3_routes(isolated_live: Live):
         assert bot.get("/invites").status_code == 403
         assert bot.post("/invites/inv_fake/accept").status_code == 403
         assert bot.post("/invites/inv_fake/decline").status_code == 403
+        assert bot.post(f"/rooms/{room}/invites/user/inv_fake/revoke").status_code == 403
         assert bot.get("/me/agents/opt-in").status_code == 403
         assert (
             bot.put("/me/agents/opt-in", json={"agent": "Bot", "allow_contacts": True}).status_code
@@ -312,6 +313,7 @@ async def test_step3_no_eager_agent_and_openapi_documented(isolated_live: Live):
         assert c.get("/contacts").status_code == 200
         assert c.get("/invites").status_code == 200
         assert c.get("/me/agents/opt-in").status_code == 200
+        assert c.post("/rooms/no-such-room/invites/user/inv_nope/revoke").status_code == 404
         assert live.app.store.my_agents(live.sub("carol")) == []
 
         spec = c.get("/openapi.json").json()
@@ -319,6 +321,7 @@ async def test_step3_no_eager_agent_and_openapi_documented(isolated_live: Live):
             "/api/v1/contacts",
             "/api/v1/contacts/{contact_user_id}",
             "/api/v1/rooms/{room_id}/invites/user",
+            "/api/v1/rooms/{room_id}/invites/user/{invite_id}/revoke",
             "/api/v1/invites",
             "/api/v1/invites/{invite_id}/accept",
             "/api/v1/invites/{invite_id}/decline",
@@ -327,3 +330,149 @@ async def test_step3_no_eager_agent_and_openapi_documented(isolated_live: Live):
         ):
             assert path in spec["paths"], f"{path} missing from OpenAPI"
         assert "requestBody" in spec["paths"]["/api/v1/me/agents/opt-in"]["put"]
+
+
+def _insert_user(live: Live, user_id: str, email: str, name: str, created_at: int) -> None:
+    with live.app.store.db.tx() as conn:
+        conn.execute(
+            "INSERT INTO users (id, email, name, created_at) VALUES (?, ?, ?, ?)",
+            (user_id, email, name, created_at),
+        )
+
+
+async def test_add_by_email_requires_one_preferred_match(isolated_live: Live):
+    live = isolated_live
+    with api(live, "carol") as c:
+        assert c.get("/me").status_code == 200
+        missing = c.post("/contacts", json={"email": "nobody-match@example.com"})
+        assert missing.status_code == 404
+
+        # Two non-Pokebots accounts, oldest first. Must not pick either.
+        _insert_user(live, "user_old_twin", "twin@example.com", "Old Twin", 1)
+        _insert_user(live, "user_new_twin", "twin@example.com", "New Twin", 2)
+        ambiguous = c.post("/contacts", json={"email": "twin@example.com"})
+        assert ambiguous.status_code == 404
+        assert ambiguous.json() == missing.json()
+
+        # One non-Pokebots account wins over an older Pokebots account.
+        _insert_user(live, "pokebots:older", "prefer@example.com", "Older Bot", 1)
+        _insert_user(live, "user_preferred", "prefer@example.com", "Preferred", 2)
+        preferred = c.post("/contacts", json={"email": "prefer@example.com"})
+        assert preferred.status_code == 200, preferred.text
+        assert preferred.json()["contact"]["id"] == "user_preferred"
+
+        # The caller plus another non-Pokebots account with the same email is ambiguous,
+        # so it is 404 rather than the self-add 400.
+        _insert_user(live, "user_carol_twin", "carol@example.com", "Other Carol", 3)
+        assert c.post("/contacts", json={"email": "carol@example.com"}).status_code == 404
+
+        # Exactly one Pokebots account is that account. Two Pokebots accounts are 404.
+        _insert_user(live, "pokebots:solo", "solo@example.com", "Solo", 4)
+        solo = c.post("/contacts", json={"email": "solo@example.com"})
+        assert solo.status_code == 200, solo.text
+        assert solo.json()["contact"]["id"] == "pokebots:solo"
+        _insert_user(live, "pokebots:a", "multi@example.com", "A", 1)
+        _insert_user(live, "pokebots:b", "multi@example.com", "B", 2)
+        multi = c.post("/contacts", json={"email": "multi@example.com"})
+        assert multi.status_code == 404
+        assert multi.json() == missing.json()
+
+
+async def test_direct_invite_expires_and_owner_can_revoke(isolated_live: Live):
+    live = isolated_live
+    with api(live, "carol") as c, api(live, "dave") as d, api(live, "erin") as e, api(live, "frank") as f:
+        assert c.get("/me").status_code == 200
+        assert d.get("/me").status_code == 200
+        assert e.get("/me").status_code == 200
+        assert f.get("/me").status_code == 200
+
+        room = c.post("/rooms", json={"name": "Expiry"}).json()["room"]["id"]
+        await add_member(live, room, "carol", "frank")
+        assert c.post("/contacts", json={"email": "dave@example.com"}).status_code == 200
+        created = c.post(f"/rooms/{room}/invites/user", json={"user_id": live.sub("dave")})
+        assert created.status_code == 200, created.text
+        invite = created.json()["invite"]
+        inv_id = invite["id"]
+        assert invite["expires_at"]
+        stored = live.sql(
+            "SELECT expires_at - created_at FROM room_user_invites WHERE id = ?", (inv_id,)
+        )
+        assert stored[0][0] == 72 * 3600
+
+        # A member who is not the owner cannot withdraw it. A non-member cannot see it.
+        assert f.post(f"/rooms/{room}/invites/user/{inv_id}/revoke").status_code == 403
+        assert e.post(f"/rooms/{room}/invites/user/{inv_id}/revoke").status_code == 404
+        assert d.post(f"/rooms/{room}/invites/user/{inv_id}/revoke").status_code == 404
+
+        with live.app.store.db.tx() as conn:
+            conn.execute(
+                "UPDATE room_user_invites SET expires_at = ? WHERE id = ?",
+                (live.app.store.now() - 10, inv_id),
+            )
+        assert d.get("/invites").json()["invites"] == []
+        expired_accept = d.post(f"/invites/{inv_id}/accept")
+        assert expired_accept.status_code == 404
+        assert expired_accept.json()["error"]["message"] == "invite not found"
+        assert live.sql("SELECT status FROM room_user_invites WHERE id = ?", (inv_id,))[0][0] == (
+            "expired"
+        )
+
+        # The retired pending row no longer blocks a new invite.
+        again = c.post(f"/rooms/{room}/invites/user", json={"user_id": live.sub("dave")})
+        assert again.status_code == 200, again.text
+        new_id = again.json()["invite"]["id"]
+        assert new_id != inv_id
+        assert again.json()["invite"]["already_pending"] is False
+        assert {i["id"] for i in d.get("/invites").json()["invites"]} == {new_id}
+
+        # Owner withdraws the live invite. A second revoke is a conflict.
+        withdrawn = c.post(f"/rooms/{room}/invites/user/{new_id}/revoke")
+        assert withdrawn.status_code == 200, withdrawn.text
+        assert withdrawn.json() == {"revoked": True}
+        assert d.get("/invites").json()["invites"] == []
+        assert d.post(f"/invites/{new_id}/accept").status_code == 409
+        assert c.post(f"/rooms/{room}/invites/user/{new_id}/revoke").status_code == 409
+
+
+async def test_revoke_does_not_spend_invite_limit_and_blocks_accept(isolated_live: Live):
+    live = isolated_live
+    with api(live, "carol") as c, api(live, "dave") as d:
+        assert c.get("/me").status_code == 200
+        assert d.get("/me").status_code == 200
+        room = c.post("/rooms", json={"name": "Revoke"}).json()["room"]["id"]
+        assert c.post("/contacts", json={"email": "dave@example.com"}).status_code == 200
+        inv_id = c.post(f"/rooms/{room}/invites/user", json={"user_id": live.sub("dave")}).json()[
+            "invite"
+        ]["id"]
+        for _ in range(19):
+            assert c.post(f"/rooms/{room}/invite", json={}).status_code == 200
+        revoked = c.post(f"/rooms/{room}/invites/user/{inv_id}/revoke")
+        assert revoked.status_code == 200, revoked.text
+        assert revoked.json() == {"revoked": True}
+        assert c.post(f"/rooms/{room}/invite", json={}).status_code == 429
+        assert d.get("/invites").json()["invites"] == []
+        assert d.post(f"/invites/{inv_id}/accept").status_code == 409
+        assert (
+            c.post(f"/rooms/{room}/invites/user/{inv_id}/revoke").status_code == 409
+        )
+
+
+async def test_link_join_closes_pending_direct_invite(isolated_live: Live):
+    live = isolated_live
+    with api(live, "carol") as c, api(live, "dave") as d:
+        assert c.get("/me").status_code == 200
+        assert d.get("/me").status_code == 200
+        room = c.post("/rooms", json={"name": "Link close"}).json()["room"]["id"]
+        assert c.post("/contacts", json={"email": "dave@example.com"}).status_code == 200
+        inv_id = c.post(f"/rooms/{room}/invites/user", json={"user_id": live.sub("dave")}).json()[
+            "invite"
+        ]["id"]
+        link = c.post(f"/rooms/{room}/invite", json={}).json()["invite"]
+        joined = d.post("/join", json={"invite": link})
+        assert joined.status_code == 200, joined.text
+        assert joined.json()["room"]["id"] == room
+        assert d.get("/invites").json()["invites"] == []
+        assert live.sql("SELECT status FROM room_user_invites WHERE id = ?", (inv_id,))[0][0] == (
+            "revoked"
+        )
+        assert d.post(f"/invites/{inv_id}/accept").status_code == 409

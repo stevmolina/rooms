@@ -288,7 +288,10 @@ A user's contacts are the union of (a) people who share at least one room with t
 - `POST /api/v1/contacts` `{ "email": "alice@example.com" }`: Rate-limited at `20/hour` per user
   (applied before lookup to throttle probing). Matches existing Rooms users whose stored `email`
   is non-empty (every stored email comes from verified WorkOS or verified Pokebots RS256 tokens).
-  Rejects self-add (`400`), missing user (`404`), and caps explicit contacts at `500` per user.
+  When several accounts share that email, non-Pokebots accounts (`id` not starting with
+  `pokebots:`) are preferred, and the preferred set must contain exactly one account. Zero
+  matches and more than one match both return the same `404` (`user not found`). Self-add is
+  `400` only when that unique match is the caller. Explicit contacts are capped at `500` per user.
 - `DELETE /api/v1/contacts/{contact_user_id}`: Removes an explicitly added contact (`404` if not
   explicitly added). Does not alter shared-room membership.
 
@@ -298,18 +301,30 @@ A user's contacts are the union of (a) people who share at least one room with t
   non-members, `403` for non-owner members). Shares the `20/hour` `"invite"` rate limit bucket with
   link invites. The target `user_id` must be in the inviter's contacts (`404` otherwise, identical
   to a nonexistent user ID so arbitrary IDs cannot be probed). Rejects self-invite (`400`),
-  existing members (`409`), and caps pending user invites at `100` per room. Re-inviting a user
-  who already has a pending invite returns that pending invite idempotently (`already_pending: true`).
-- `GET /api/v1/invites`: Lists the caller's pending incoming room invites
-  `{ id, room_id, room_name, inviter: { id, name, tag, label }, status, created_at }` (excludes
-  rooms the caller already joined).
+  existing members (`409`), and caps live pending user invites at `100` per room. Each invite
+  expires 72 hours after it is created (`expires_at`). That window is fixed, the same default as
+  a link invite, and inside the 30-day maximum. The client cannot choose a longer window.
+  Re-inviting a user who already has an unexpired pending invite returns that invite
+  (`already_pending: true`). An expired pending row is marked `expired` first, so a new invite
+  can be created. The response includes `expires_at`.
+- `POST /api/v1/rooms/{room_id}/invites/user/{invite_id}/revoke`: Owner only (`404` for
+  non-members, `403` for other members). Marks a live pending invite `revoked` and returns
+  `{ "revoked": true }`. Does not spend the invite rate limit. An invite that is already
+  accepted, declined, or revoked returns `409`. An expired pending invite is marked `expired`
+  and returns `404`.
+- `GET /api/v1/invites`: Lists the caller's unexpired pending incoming room invites
+  `{ id, room_id, room_name, inviter: { id, name, tag, label }, status, created_at, expires_at }`
+  (excludes expired invites and rooms the caller already joined).
 - `POST /api/v1/invites/{invite_id}/accept`: Invitee only (`404` for anyone else), rate-limited at
   `60/hour`. Enforces `MAX_MEMBERSHIPS` (`100` rooms), atomically inserts the user into `members`
   as `member` and marks the invite `accepted`, notifies room listeners, and returns
-  `{ room, invite }`. Already-responded invites return `409`.
+  `{ room, invite }`. Already-responded invites return `409`. An expired invite is marked
+  `expired` and returns `404`, the same as a missing invite.
 - `POST /api/v1/invites/{invite_id}/decline`: Invitee only (`404` for anyone else), rate-limited
   at `60/hour`. Marks the invite `declined` without joining and returns `{ invite }`.
-  Already-responded invites return `409`.
+  Already-responded invites return `409`. An expired invite is marked `expired` and returns `404`.
+- Joining the room through a link invite sets any pending direct invite for that person and room
+  to `revoked`, so it disappears from `GET /api/v1/invites`.
 
 ### Per-person agent opt-in
 
