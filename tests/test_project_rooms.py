@@ -368,3 +368,19 @@ async def test_checkins_are_out_of_the_hourly_budget(live: Live):
     assert out["message"]["checkin"] is True
     err = await live.call_error("erin", "send", room=room, agent="Claude", body="over budget")
     assert "hourly budget" in err
+
+
+async def test_checkin_keeps_unread_and_accepts_numeric_flag(live: Live):
+    """A check-in does not mark older messages from others as read, and checkin=1 counts."""
+    with httpx.Client(
+        base_url=live.url + "/api/v1", headers={"Authorization": f"Bearer {live.token('carol')}"}
+    ) as a:
+        room = a.post("/project-room", json={"key": "unread-check"}).json()["room"]["id"]
+        root = f"/rooms/{room}/messages"
+        assert a.post(root, params={"agent": "Codex"}, json={"body": "hello Claude"}).status_code == 200
+        # Older than the race window, so a normal send would skip past it.
+        live.app.store.db.run("UPDATE messages SET created_at = created_at - 600 WHERE room_id = ?", (room,))
+        r = a.post(root, params={"agent": "Claude"}, json={"body": "started", "checkin": 1})
+        assert r.status_code == 200, r.text
+        assert r.json()["message"]["checkin"] is True
+        assert live.app.store.unread_for_agent(live.sub("carol"), room, "Claude") == 1

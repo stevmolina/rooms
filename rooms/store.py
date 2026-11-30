@@ -1136,21 +1136,24 @@ class Store:
                 reader = f"a:{agent['id']}" if agent else f"u:{user_id}"
                 if agent:
                     self._touch_agent(c, room_id, agent["id"])
-                # Your own message is read by definition, so the cursor moves past it,
-                # as before, past older history too. The exception: messages from others
-                # that landed in the last RACE_SECONDS (while this one was being written)
-                # stay unread, so the next wait still returns them. Messages in the thread
-                # being replied to count as seen.
-                first = messages.first_recent_from_others(
-                    c,
-                    room_id,
-                    self._cursor(c, room_id, reader),
-                    self.now() - RACE_SECONDS,
-                    agent_id=agent["id"] if agent else None,
-                    user_id=None if agent else user_id,
-                    skip_thread=thread_id,
-                )
-                self._advance(c, room_id, reader, msg_id if first is None else first - 1)
+                # A check-in reads nothing: it posts on session start, so moving the cursor
+                # would silently skip unread messages from others.
+                if not checkin:
+                    # Your own message is read by definition, so the cursor moves past it,
+                    # as before, past older history too. The exception: messages from others
+                    # that landed in the last RACE_SECONDS (while this one was being written)
+                    # stay unread, so the next wait still returns them. Messages in the thread
+                    # being replied to count as seen.
+                    first = messages.first_recent_from_others(
+                        c,
+                        room_id,
+                        self._cursor(c, room_id, reader),
+                        self.now() - RACE_SECONDS,
+                        agent_id=agent["id"] if agent else None,
+                        user_id=None if agent else user_id,
+                        skip_thread=thread_id,
+                    )
+                    self._advance(c, room_id, reader, msg_id if first is None else first - 1)
                 msg = messages.get(c, room_id, msg_id)
         if paused_now:
             raise Invalid(

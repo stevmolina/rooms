@@ -234,10 +234,10 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
         return n
 
     def as_flag(value: Any) -> bool:
-        """A JSON boolean, or "true"/"1" from a form field."""
+        """A JSON boolean or 1, or "true"/"1"/"yes" from a form field."""
         if isinstance(value, str):
             return value.strip().lower() in ("true", "1", "yes")
-        return value is True
+        return value is True or (type(value) is int and value == 1)
 
     allowed_cors = set(s.cors_origins)
 
