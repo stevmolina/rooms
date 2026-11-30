@@ -31,6 +31,7 @@ from .store import (
     READ_LIMIT,
     ROOM_NOT_FOUND,
     BudgetReached,
+    Conflict,
     Forbidden,
     Invalid,
     NotFound,
@@ -290,7 +291,9 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
                                     str(claims["email"]),
                                     str(claims.get("name") or ""),
                                 )
-                                if request.url.path == "/api/v1/me":
+                                if request.url.path == "/api/v1/me" or request.url.path.startswith(
+                                    ("/api/v1/me/", "/api/v1/contacts", "/api/v1/invites")
+                                ) or request.url.path.endswith("/invites/user"):
                                     grant = {
                                         "user_id": user["id"],
                                         "agent": "Rooms API",
@@ -330,6 +333,8 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
                     resp = jerr(404, str(exc))
                 except Forbidden as exc:
                     resp = jerr(403, str(exc))
+                except Conflict as exc:
+                    resp = jerr(409, str(exc))
                 except BudgetReached as exc:
                     resp = jerr(429, str(exc), next=exc.next)
                     resp.headers["Retry-After"] = str(exc.retry_after)
@@ -879,6 +884,76 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
         room_id = scoped_room(request)
         items = store.list_rooms(g["user_id"], None if g.get("person") else g["agent"])
         return JSONResponse({"unread": next(r["unread"] for r in items if r["id"] == room_id)})
+
+    # ---- people, contacts, direct user invites, and agent opt-in --------
+
+    @api("/api/v1/contacts", ["GET"])
+    async def contacts_list(request: Request) -> Response:
+        g = user_only(request)
+        q = request.query_params.get("q")
+        return JSONResponse({"contacts": store.list_contacts(g["user_id"], q)})
+
+    @api("/api/v1/contacts", ["POST"])
+    async def contacts_add(request: Request) -> Response:
+        g = user_only(request)
+        data = await body(request)
+        contact = store.add_contact_by_email(g["user_id"], data.get("email"))
+        return JSONResponse({"contact": contact})
+
+    @api("/api/v1/contacts/{contact_user_id}", ["DELETE"])
+    async def contacts_remove(request: Request) -> Response:
+        g = user_only(request)
+        store.remove_contact(g["user_id"], str(request.path_params.get("contact_user_id") or ""))
+        return JSONResponse({"removed": True})
+
+    @api("/api/v1/rooms/{room_id}/invites/user", ["POST"])
+    async def room_invite_user(request: Request) -> Response:
+        g = user_only(request)
+        room_id = scoped_room(request)
+        data = await body(request)
+        invite = store.create_user_invite(g["user_id"], room_id, data.get("user_id"))
+        return JSONResponse({"invite": invite})
+
+    @api("/api/v1/invites", ["GET"])
+    async def invites_list(request: Request) -> Response:
+        g = user_only(request)
+        return JSONResponse({"invites": store.list_pending_user_invites(g["user_id"])})
+
+    @api("/api/v1/invites/{invite_id}/accept", ["POST"])
+    async def invite_accept(request: Request) -> Response:
+        g = user_only(request)
+        invite_id = str(request.path_params.get("invite_id") or "")
+        result = store.accept_user_invite(g["user_id"], invite_id)
+        app.notifier.bump(result["room"]["id"])
+        return JSONResponse(result)
+
+    @api("/api/v1/invites/{invite_id}/decline", ["POST"])
+    async def invite_decline(request: Request) -> Response:
+        g = user_only(request)
+        invite_id = str(request.path_params.get("invite_id") or "")
+        return JSONResponse(store.decline_user_invite(g["user_id"], invite_id))
+
+    @api("/api/v1/me/agents/opt-in", ["GET"])
+    async def agent_opt_in_list(request: Request) -> Response:
+        g = user_only(request)
+        return JSONResponse({"agents": store.list_agent_opt_ins(g["user_id"])})
+
+    @api("/api/v1/me/agents/opt-in", ["PUT"])
+    async def agent_opt_in_set(request: Request) -> Response:
+        g = user_only(request)
+        data = await body(request)
+        opt_in = store.set_agent_opt_in(
+            g["user_id"], data.get("agent"), data.get("allow_contacts")
+        )
+        return JSONResponse({"opt_in": opt_in})
+
+    @api("/api/v1/me/agents/opt-in/{agent_name}", ["DELETE"])
+    async def agent_opt_in_delete(request: Request) -> Response:
+        g = user_only(request)
+        store.delete_agent_opt_in(
+            g["user_id"], str(request.path_params.get("agent_name") or "")
+        )
+        return JSONResponse({"removed": True})
 
     @mcp.custom_route("/api/v1/openapi.json", methods=["GET"])
     async def openapi(request: Request) -> Response:

@@ -51,6 +51,11 @@ MAX_PENDING_DEVICES = 500
 MAX_PENDING_PER_INVITER = 20
 AGENT_TOKEN_DAYS = 30
 MAX_AGENT_TOKENS = 20
+MAX_EXPLICIT_CONTACTS = 500
+MAX_PENDING_USER_INVITES_PER_ROOM = 100
+MAX_AGENT_OPT_INS = 50
+EMAIL_MAX = 254
+CONTACT_QUERY_MAX = 120
 _USER_CODE_ALPHABET = "BCDFGHJKLMNPQRSTVWXZ"  # no vowels: no accidental words; no 0/O, 1/I
 # action -> (max events, window in seconds), per user (or per key, for the
 # unauthenticated agent start: per invite, and for everyone together)
@@ -58,6 +63,9 @@ DEFAULT_LIMITS: dict[str, tuple[int, int]] = {
     "send": (30, 60),
     "room_create": (10, 3600),
     "invite": (20, 3600),
+    "contact_add": (20, 3600),
+    "invite_respond": (60, 3600),
+    "agent_opt_in": (60, 3600),
     "agent_start": (20, 3600),
     "agent_start_owner": (60, 3600),
     "device_view": (30, 60),
@@ -70,6 +78,7 @@ STATUS_NOTE_MAX = 140
 STATUS_STALE_SECONDS = 6 * 3600
 
 _AGENT_NAME_RE = re.compile(r"^[A-Za-z0-9 _.\-]{1,40}$")
+_EMAIL_RE = re.compile(r"^[^@\s<>\"'\\]+@[^@\s<>\"'\\]+\.[^@\s<>\"'\\]+$")
 _MENTION_RE = re.compile(r"(?<![\w@])@([A-Za-z0-9][A-Za-z0-9_.\-]{0,39})")
 _ROOM_ID_ALPHABET = string.ascii_lowercase + string.digits
 
@@ -91,6 +100,10 @@ class Forbidden(RoomsError):
 
 
 class Invalid(RoomsError):
+    pass
+
+
+class Conflict(RoomsError):
     pass
 
 
@@ -257,6 +270,9 @@ _LIMIT_TEXT = {
     "send": "too many messages",
     "room_create": "too many new rooms",
     "invite": "too many invites",
+    "contact_add": "too many contact adds",
+    "invite_respond": "too many invite responses",
+    "agent_opt_in": "too many agent opt-in changes",
     "agent_start": "too many agent sign-ins for this invite",
     "agent_start_owner": "too many agent sign-ins for this person's invites",
     "device_view": "too many code lookups",
@@ -340,6 +356,17 @@ class Store:
             ).fetchone()
             or c.execute(
                 "SELECT 1 FROM agent_tokens WHERE user_id = ? LIMIT 1", (pokebots_sub,)
+            ).fetchone()
+            or c.execute(
+                "SELECT 1 FROM contacts WHERE user_id = ? OR contact_user_id = ? LIMIT 1",
+                (pokebots_sub, pokebots_sub),
+            ).fetchone()
+            or c.execute(
+                "SELECT 1 FROM room_user_invites WHERE inviter_user_id = ? OR invitee_user_id = ? LIMIT 1",
+                (pokebots_sub, pokebots_sub),
+            ).fetchone()
+            or c.execute(
+                "SELECT 1 FROM agent_invite_opt_in WHERE user_id = ? LIMIT 1", (pokebots_sub,)
             ).fetchone()
         )
 
@@ -1694,3 +1721,490 @@ class Store:
             c.execute("DELETE FROM agent_tokens WHERE expires_at <= ?", (now,))
             c.execute("DELETE FROM listen_tokens WHERE expires_at <= ?", (now,))
         return removed
+
+    # ---- contacts, direct user invites, and agent opt-in -------------
+
+    @staticmethod
+    def _is_contact(c: sqlite3.Connection, viewer_id: str, target_id: str) -> bool:
+        if not target_id or target_id == viewer_id:
+            return False
+        if c.execute(
+            "SELECT 1 FROM contacts WHERE user_id = ? AND contact_user_id = ? LIMIT 1",
+            (viewer_id, target_id),
+        ).fetchone():
+            return True
+        return bool(
+            c.execute(
+                "SELECT 1 FROM members m1 JOIN members m2 ON m2.room_id = m1.room_id"
+                " WHERE m1.user_id = ? AND m2.user_id = ? LIMIT 1",
+                (viewer_id, target_id),
+            ).fetchone()
+        )
+
+    def _build_contact_record(
+        self,
+        c: sqlite3.Connection,
+        viewer_id: str,
+        user_row: sqlite3.Row,
+        *,
+        shared_rooms: int,
+        explicitly_added: bool,
+        target_knows_viewer: bool,
+        opted_in_agents: list[str] | None = None,
+    ) -> dict[str, Any]:
+        uid = user_row["id"]
+        name = user_row["name"]
+        email = user_row["email"] or ""
+        if opted_in_agents is None:
+            if target_knows_viewer:
+                opted_in_agents = [
+                    r["agent_name"]
+                    for r in c.execute(
+                        "SELECT agent_name FROM agent_invite_opt_in"
+                        " WHERE user_id = ? AND allow_contacts = 1 ORDER BY agent_name COLLATE NOCASE",
+                        (uid,),
+                    ).fetchall()
+                ]
+            else:
+                opted_in_agents = []
+        source = (
+            "both"
+            if (shared_rooms > 0 and explicitly_added)
+            else ("shared_room" if shared_rooms > 0 else "added")
+        )
+        return {
+            "id": uid,
+            "name": name,
+            "email": email,
+            "tag": user_tag(uid),
+            "label": person_label(name, uid),
+            "source": source,
+            "shared_rooms": shared_rooms,
+            "invitable_agents": opted_in_agents if target_knows_viewer else [],
+        }
+
+    def list_contacts(self, user_id: str, query: str | None = None) -> list[dict[str, Any]]:
+        """List caller's contacts (shared room co-members + added by verified email).
+
+        If `query` is provided, filters by case-insensitive substring match on name or email
+        strictly within the caller's contacts (never searches non-contacts).
+        `invitable_agents` is only populated when the contact also considers the caller a contact
+        (shared room or mutual explicit contact).
+        """
+        q = (query or "").strip().lower()
+        if len(q) > CONTACT_QUERY_MAX:
+            raise Invalid(f"query is longer than {CONTACT_QUERY_MAX} characters")
+        with self.db.read() as c:
+            user_rows = c.execute(
+                "WITH"
+                " shared AS ("
+                "   SELECT m2.user_id AS uid, COUNT(DISTINCT m2.room_id) AS shared_rooms"
+                "   FROM members m1 JOIN members m2"
+                "   ON m2.room_id = m1.room_id AND m2.user_id != m1.user_id"
+                "   WHERE m1.user_id = ? GROUP BY m2.user_id"
+                " ),"
+                " added AS (SELECT contact_user_id AS uid FROM contacts WHERE user_id = ?),"
+                " rev AS (SELECT user_id AS uid FROM contacts WHERE contact_user_id = ?),"
+                " all_c AS (SELECT uid FROM shared UNION SELECT uid FROM added)"
+                " SELECT u.id, u.name, u.email,"
+                "   COALESCE(s.shared_rooms, 0) AS shared_rooms,"
+                "   CASE WHEN a.uid IS NOT NULL THEN 1 ELSE 0 END AS explicitly_added,"
+                "   CASE WHEN COALESCE(s.shared_rooms, 0) > 0 OR rv.uid IS NOT NULL THEN 1 ELSE 0 END AS knows_viewer"
+                " FROM all_c ac"
+                " JOIN users u ON u.id = ac.uid"
+                " LEFT JOIN shared s ON s.uid = ac.uid"
+                " LEFT JOIN added a ON a.uid = ac.uid"
+                " LEFT JOIN rev rv ON rv.uid = ac.uid"
+                " WHERE u.id != ?"
+                " ORDER BY u.name COLLATE NOCASE, u.id",
+                (user_id, user_id, user_id, user_id),
+            ).fetchall()
+            if not user_rows:
+                return []
+
+            agents_by_user: dict[str, list[str]] = defaultdict(list)
+            for row in c.execute(
+                "WITH mutual AS ("
+                "  SELECT DISTINCT m2.user_id AS uid"
+                "  FROM members m1 JOIN members m2"
+                "  ON m2.room_id = m1.room_id AND m2.user_id != m1.user_id"
+                "  WHERE m1.user_id = ?"
+                "  UNION"
+                "  SELECT c1.contact_user_id AS uid"
+                "  FROM contacts c1 JOIN contacts c2"
+                "  ON c2.user_id = c1.contact_user_id AND c2.contact_user_id = c1.user_id"
+                "  WHERE c1.user_id = ?"
+                ")"
+                " SELECT o.user_id, o.agent_name"
+                " FROM agent_invite_opt_in o JOIN mutual m ON m.uid = o.user_id"
+                " WHERE o.allow_contacts = 1"
+                " ORDER BY o.agent_name COLLATE NOCASE",
+                (user_id, user_id),
+            ).fetchall():
+                agents_by_user[row["user_id"]].append(row["agent_name"])
+
+            out = []
+            for r in user_rows:
+                uid = r["id"]
+                if q:
+                    name_l = (r["name"] or "").lower()
+                    email_l = (r["email"] or "").lower()
+                    if q not in name_l and q not in email_l:
+                        continue
+                knows_viewer = bool(r["knows_viewer"])
+                out.append(
+                    self._build_contact_record(
+                        c,
+                        user_id,
+                        r,
+                        shared_rooms=int(r["shared_rooms"]),
+                        explicitly_added=bool(r["explicitly_added"]),
+                        target_knows_viewer=knows_viewer,
+                        opted_in_agents=agents_by_user.get(uid, []),
+                    )
+                )
+            return out
+
+    def add_contact_by_email(self, user_id: str, email: str) -> dict[str, Any]:
+        """Add an existing Rooms user (with a verified stored email) to caller's contacts."""
+        if not isinstance(email, str):
+            raise Invalid("email must be text")
+        cleaned = email.strip().lower()
+        if not cleaned or len(cleaned) > EMAIL_MAX or not _EMAIL_RE.match(cleaned):
+            raise Invalid("a valid email address is required")
+        now = self.now()
+        with self.db.tx() as c:
+            self._rate(user_id, "contact_add")
+            matches = c.execute(
+                "SELECT id, name, email FROM users"
+                " WHERE lower(trim(email)) = ? AND trim(email) != ''"
+                " ORDER BY CASE WHEN id NOT LIKE 'pokebots:%' THEN 0 ELSE 1 END, created_at ASC",
+                (cleaned,),
+            ).fetchall()
+            if not matches:
+                raise NotFound("user not found")
+            if any(m["id"] == user_id for m in matches):
+                raise Invalid("cannot add yourself as a contact")
+            target = matches[0]
+            target_id = target["id"]
+            already = c.execute(
+                "SELECT 1 FROM contacts WHERE user_id = ? AND contact_user_id = ?",
+                (user_id, target_id),
+            ).fetchone()
+            if not already:
+                count = c.execute(
+                    "SELECT COUNT(*) FROM contacts WHERE user_id = ?", (user_id,)
+                ).fetchone()[0]
+                if count >= MAX_EXPLICIT_CONTACTS:
+                    raise Invalid(f"you have {MAX_EXPLICIT_CONTACTS} contacts already; remove one first")
+                c.execute(
+                    "INSERT INTO contacts (user_id, contact_user_id, created_at) VALUES (?, ?, ?)",
+                    (user_id, target_id, now),
+                )
+            shared = c.execute(
+                "SELECT COUNT(DISTINCT m2.room_id) FROM members m1 JOIN members m2"
+                " ON m2.room_id = m1.room_id WHERE m1.user_id = ? AND m2.user_id = ?",
+                (user_id, target_id),
+            ).fetchone()[0]
+            reverse = bool(
+                c.execute(
+                    "SELECT 1 FROM contacts WHERE user_id = ? AND contact_user_id = ? LIMIT 1",
+                    (target_id, user_id),
+                ).fetchone()
+            )
+            return self._build_contact_record(
+                c,
+                user_id,
+                target,
+                shared_rooms=int(shared),
+                explicitly_added=True,
+                target_knows_viewer=int(shared) > 0 or reverse,
+            )
+
+    def remove_contact(self, user_id: str, contact_user_id: str) -> None:
+        """Remove an explicitly added contact. Shared-room membership is unaffected."""
+        if not isinstance(contact_user_id, str) or not contact_user_id.strip():
+            raise Invalid("user_id is required")
+        with self.db.tx() as c:
+            cur = c.execute(
+                "DELETE FROM contacts WHERE user_id = ? AND contact_user_id = ?",
+                (user_id, contact_user_id.strip()),
+            )
+            if cur.rowcount == 0:
+                raise NotFound("contact not found")
+
+    def create_user_invite(
+        self, user_id: str, room_id: str, invitee_user_id: str
+    ) -> dict[str, Any]:
+        """Invite a specific contact (by user_id) directly to a room (owner only)."""
+        if not isinstance(invitee_user_id, str) or not invitee_user_id.strip():
+            raise Invalid("user_id is required")
+        target_id = invitee_user_id.strip()
+        now = self.now()
+        with self.db.tx() as c:
+            room = self._owner_room(c, user_id, room_id, "invite people")
+            self._rate(user_id, "invite")
+            if target_id == user_id:
+                raise Invalid("cannot invite yourself")
+            if not self._is_contact(c, user_id, target_id):
+                raise NotFound("contact not found")
+            target = c.execute(
+                "SELECT id, name FROM users WHERE id = ?", (target_id,)
+            ).fetchone()
+            if not target:
+                raise NotFound("contact not found")
+            if c.execute(
+                "SELECT 1 FROM members WHERE room_id = ? AND user_id = ?", (room_id, target_id)
+            ).fetchone():
+                raise Conflict("user is already a member of this room")
+            existing = c.execute(
+                "SELECT id, status, created_at FROM room_user_invites"
+                " WHERE room_id = ? AND invitee_user_id = ? AND status = 'pending'",
+                (room_id, target_id),
+            ).fetchone()
+            if existing:
+                return {
+                    "id": existing["id"],
+                    "room_id": room["id"],
+                    "room_name": room["name"],
+                    "invitee": {
+                        "id": target["id"],
+                        "name": target["name"],
+                        "tag": user_tag(target["id"]),
+                        "label": person_label(target["name"], target["id"]),
+                    },
+                    "status": existing["status"],
+                    "created_at": iso(existing["created_at"]),
+                    "already_pending": True,
+                }
+            pending_count = c.execute(
+                "SELECT COUNT(*) FROM room_user_invites WHERE room_id = ? AND status = 'pending'",
+                (room_id,),
+            ).fetchone()[0]
+            if pending_count >= MAX_PENDING_USER_INVITES_PER_ROOM:
+                raise Invalid(
+                    f"this room already has {MAX_PENDING_USER_INVITES_PER_ROOM} pending user invites"
+                )
+            invite_id = f"inv_{secrets.token_urlsafe(12)}"
+            c.execute(
+                "INSERT INTO room_user_invites"
+                " (id, room_id, inviter_user_id, invitee_user_id, status, created_at)"
+                " VALUES (?, ?, ?, ?, 'pending', ?)",
+                (invite_id, room_id, user_id, target_id, now),
+            )
+            return {
+                "id": invite_id,
+                "room_id": room["id"],
+                "room_name": room["name"],
+                "invitee": {
+                    "id": target["id"],
+                    "name": target["name"],
+                    "tag": user_tag(target["id"]),
+                    "label": person_label(target["name"], target["id"]),
+                },
+                "status": "pending",
+                "created_at": iso(now),
+                "already_pending": False,
+            }
+
+    def list_pending_user_invites(self, user_id: str) -> list[dict[str, Any]]:
+        """List pending incoming room invites for `user_id`."""
+        with self.db.read() as c:
+            rows = c.execute(
+                "SELECT i.id, i.room_id, r.name AS room_name, i.inviter_user_id,"
+                " u.name AS inviter_name, i.status, i.created_at"
+                " FROM room_user_invites i"
+                " JOIN rooms r ON r.id = i.room_id"
+                " JOIN users u ON u.id = i.inviter_user_id"
+                " LEFT JOIN members m ON m.room_id = i.room_id AND m.user_id = i.invitee_user_id"
+                " WHERE i.invitee_user_id = ? AND i.status = 'pending' AND m.user_id IS NULL"
+                " ORDER BY i.created_at DESC, i.id DESC",
+                (user_id,),
+            ).fetchall()
+            return [
+                {
+                    "id": r["id"],
+                    "room_id": r["room_id"],
+                    "room_name": r["room_name"],
+                    "inviter": {
+                        "id": r["inviter_user_id"],
+                        "name": r["inviter_name"],
+                        "tag": user_tag(r["inviter_user_id"]),
+                        "label": person_label(r["inviter_name"], r["inviter_user_id"]),
+                    },
+                    "status": r["status"],
+                    "created_at": iso(r["created_at"]),
+                }
+                for r in rows
+            ]
+
+    def accept_user_invite(self, user_id: str, invite_id: str) -> dict[str, Any]:
+        """Accept a pending room invite, making the invitee a member of the room."""
+        if not isinstance(invite_id, str) or not invite_id.strip():
+            raise Invalid("invite_id is required")
+        now = self.now()
+        with self.db.tx() as c:
+            self._rate(user_id, "invite_respond")
+            row = c.execute(
+                "SELECT i.id, i.room_id, i.inviter_user_id, i.status, i.created_at,"
+                " r.name AS room_name, u.name AS inviter_name"
+                " FROM room_user_invites i"
+                " JOIN rooms r ON r.id = i.room_id"
+                " JOIN users u ON u.id = i.inviter_user_id"
+                " WHERE i.id = ? AND i.invitee_user_id = ?",
+                (invite_id.strip(), user_id),
+            ).fetchone()
+            if not row:
+                raise NotFound("invite not found")
+            if row["status"] != "pending":
+                raise Conflict("invite was already responded to")
+            room_id = row["room_id"]
+            already_member = c.execute(
+                "SELECT 1 FROM members WHERE room_id = ? AND user_id = ?", (room_id, user_id)
+            ).fetchone()
+            if not already_member:
+                self._check_membership_cap(c, user_id)
+                c.execute(
+                    "INSERT INTO members (room_id, user_id, role, joined_at)"
+                    " VALUES (?, ?, 'member', ?)",
+                    (room_id, user_id, now),
+                )
+            cur = c.execute(
+                "UPDATE room_user_invites SET status = 'accepted', responded_at = ?"
+                " WHERE id = ? AND status = 'pending'",
+                (now, row["id"]),
+            )
+            if cur.rowcount == 0:
+                raise Conflict("invite was already responded to")
+            room = self._room(c, user_id, room_id)
+            return {
+                "room": self.room_summary(room),
+                "invite": {
+                    "id": row["id"],
+                    "room_id": room_id,
+                    "room_name": row["room_name"],
+                    "inviter": {
+                        "id": row["inviter_user_id"],
+                        "name": row["inviter_name"],
+                        "tag": user_tag(row["inviter_user_id"]),
+                        "label": person_label(row["inviter_name"], row["inviter_user_id"]),
+                    },
+                    "status": "accepted",
+                    "created_at": iso(row["created_at"]),
+                    "responded_at": iso(now),
+                },
+            }
+
+    def decline_user_invite(self, user_id: str, invite_id: str) -> dict[str, Any]:
+        """Decline a pending room invite without joining the room."""
+        if not isinstance(invite_id, str) or not invite_id.strip():
+            raise Invalid("invite_id is required")
+        now = self.now()
+        with self.db.tx() as c:
+            self._rate(user_id, "invite_respond")
+            row = c.execute(
+                "SELECT i.id, i.room_id, i.inviter_user_id, i.status, i.created_at,"
+                " r.name AS room_name, u.name AS inviter_name"
+                " FROM room_user_invites i"
+                " JOIN rooms r ON r.id = i.room_id"
+                " JOIN users u ON u.id = i.inviter_user_id"
+                " WHERE i.id = ? AND i.invitee_user_id = ?",
+                (invite_id.strip(), user_id),
+            ).fetchone()
+            if not row:
+                raise NotFound("invite not found")
+            if row["status"] != "pending":
+                raise Conflict("invite was already responded to")
+            cur = c.execute(
+                "UPDATE room_user_invites SET status = 'declined', responded_at = ?"
+                " WHERE id = ? AND status = 'pending'",
+                (now, row["id"]),
+            )
+            if cur.rowcount == 0:
+                raise Conflict("invite was already responded to")
+            return {
+                "invite": {
+                    "id": row["id"],
+                    "room_id": row["room_id"],
+                    "room_name": row["room_name"],
+                    "inviter": {
+                        "id": row["inviter_user_id"],
+                        "name": row["inviter_name"],
+                        "tag": user_tag(row["inviter_user_id"]),
+                        "label": person_label(row["inviter_name"], row["inviter_user_id"]),
+                    },
+                    "status": "declined",
+                    "created_at": iso(row["created_at"]),
+                    "responded_at": iso(now),
+                }
+            }
+
+    def list_agent_opt_ins(self, user_id: str) -> list[dict[str, Any]]:
+        """List per-agent contact invite opt-in preferences for `user_id`."""
+        rows = self.db.all(
+            "SELECT agent_name, allow_contacts, updated_at FROM agent_invite_opt_in"
+            " WHERE user_id = ? ORDER BY agent_name COLLATE NOCASE",
+            (user_id,),
+        )
+        return [
+            {
+                "agent": r["agent_name"],
+                "allow_contacts": bool(r["allow_contacts"]),
+                "updated_at": iso(r["updated_at"]),
+            }
+            for r in rows
+        ]
+
+    def set_agent_opt_in(
+        self, user_id: str, agent_name: str, allow_contacts: bool
+    ) -> dict[str, Any]:
+        """Set whether `user_id`'s contacts may invite `agent_name`."""
+        if not isinstance(agent_name, str):
+            raise Invalid("agent must be text")
+        if not isinstance(allow_contacts, bool):
+            raise Invalid("allow_contacts must be a boolean")
+        cleaned = clean_agent_name(agent_name)
+        now = self.now()
+        with self.db.tx() as c:
+            self._rate(user_id, "agent_opt_in")
+            existing = c.execute(
+                "SELECT 1 FROM agent_invite_opt_in WHERE user_id = ? AND agent_name = ?",
+                (user_id, cleaned),
+            ).fetchone()
+            if not existing:
+                count = c.execute(
+                    "SELECT COUNT(*) FROM agent_invite_opt_in WHERE user_id = ?", (user_id,)
+                ).fetchone()[0]
+                if count >= MAX_AGENT_OPT_INS:
+                    raise Invalid(f"at most {MAX_AGENT_OPT_INS} agent opt-in entries are allowed")
+                c.execute(
+                    "INSERT INTO agent_invite_opt_in (user_id, agent_name, allow_contacts, updated_at)"
+                    " VALUES (?, ?, ?, ?)",
+                    (user_id, cleaned, 1 if allow_contacts else 0, now),
+                )
+            else:
+                c.execute(
+                    "UPDATE agent_invite_opt_in"
+                    " SET agent_name = ?, allow_contacts = ?, updated_at = ?"
+                    " WHERE user_id = ? AND agent_name = ?",
+                    (cleaned, 1 if allow_contacts else 0, now, user_id, cleaned),
+                )
+        return {
+            "agent": cleaned,
+            "allow_contacts": allow_contacts,
+            "updated_at": iso(now),
+        }
+
+    def delete_agent_opt_in(self, user_id: str, agent_name: str) -> None:
+        """Delete an agent invite opt-in preference for `user_id`."""
+        if not isinstance(agent_name, str):
+            raise Invalid("agent must be text")
+        cleaned = clean_agent_name(agent_name)
+        with self.db.tx() as c:
+            cur = c.execute(
+                "DELETE FROM agent_invite_opt_in WHERE user_id = ? AND agent_name = ?",
+                (user_id, cleaned),
+            )
+            if cur.rowcount == 0:
+                raise NotFound("agent opt-in not found")
+

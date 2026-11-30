@@ -211,6 +211,43 @@ CREATE TABLE IF NOT EXISTS pokebots_links (
     linked_via   TEXT NOT NULL CHECK (linked_via IN ('verified_email', 'workos')),
     created_at   INTEGER NOT NULL
 );
+
+-- Explicit contacts added by verified email. Effective contacts are the union of
+-- people who share a room with `user_id` and rows here.
+CREATE TABLE IF NOT EXISTS contacts (
+    user_id         TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    contact_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at      INTEGER NOT NULL,
+    PRIMARY KEY (user_id, contact_user_id),
+    CHECK (user_id != contact_user_id)
+);
+CREATE INDEX IF NOT EXISTS contacts_contact ON contacts(contact_user_id);
+
+-- Direct invites to a specific Rooms user. Separate from link-based `invites`.
+CREATE TABLE IF NOT EXISTS room_user_invites (
+    id              TEXT PRIMARY KEY,
+    room_id         TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+    inviter_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    invitee_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    status          TEXT NOT NULL DEFAULT 'pending'
+                    CHECK (status IN ('pending', 'accepted', 'declined')),
+    created_at      INTEGER NOT NULL,
+    responded_at    INTEGER,
+    CHECK (inviter_user_id != invitee_user_id)
+);
+CREATE INDEX IF NOT EXISTS room_user_invites_invitee ON room_user_invites(invitee_user_id, status);
+CREATE INDEX IF NOT EXISTS room_user_invites_room ON room_user_invites(room_id, status);
+CREATE UNIQUE INDEX IF NOT EXISTS room_user_invites_pending_unique
+    ON room_user_invites(room_id, invitee_user_id) WHERE status = 'pending';
+
+-- Per-person opt-in declaring which of a user's agents may be invited by contacts.
+CREATE TABLE IF NOT EXISTS agent_invite_opt_in (
+    user_id        TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    agent_name     TEXT NOT NULL COLLATE NOCASE,
+    allow_contacts INTEGER NOT NULL DEFAULT 1 CHECK (allow_contacts IN (0, 1)),
+    updated_at     INTEGER NOT NULL,
+    PRIMARY KEY (user_id, agent_name)
+);
 """
 
 # Columns added after a table first shipped: (table, column, declaration).

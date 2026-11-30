@@ -33,6 +33,9 @@ FIELDS = {
     "task_action": {"minutes": "integer", "reason": "string"},
     "listen": {"hours": "number"},
     "mark_read": {"cursor": "integer"},
+    "contacts_add": {"email": "string"},
+    "room_invite_user": {"user_id": "string"},
+    "agent_opt_in_set": {"agent": "string", "allow_contacts": "boolean"},
 }
 REQUIRED = {
     "room_create": ["name"],
@@ -41,12 +44,16 @@ REQUIRED = {
     "set_status": ["status"],
     "task_create": ["title"],
     "mark_read": ["cursor"],
+    "contacts_add": ["email"],
+    "room_invite_user": ["user_id"],
+    "agent_opt_in_set": ["agent", "allow_contacts"],
 }
 QUERIES = {
     "read": {"since": "integer", "thread": "integer", "limit": "integer"},
     "wait": {"since": "integer", "timeout": "number"},
     "memory_get": {"history": "boolean", "format": "string"},
     "tasks_list": {"status": "string"},
+    "contacts_list": {"q": "string"},
 }
 
 
@@ -89,7 +96,7 @@ def document(routes: dict[str, Any], base_url: str) -> dict[str, Any]:
                 "parameters": params,
                 "responses": {
                     "200": {
-                        "description": "Operation result as JSON. Message results include messages and room; lists include rooms or tasks."
+                        "description": "Operation result as JSON. Message results include messages and room; lists include rooms, tasks, contacts, or invites."
                     },
                     **{
                         str(code): {
@@ -103,15 +110,15 @@ def document(routes: dict[str, Any], base_url: str) -> dict[str, Any]:
                         for code, desc in [
                             (400, "Invalid input"),
                             (401, "Invalid or expired token"),
-                            (403, "Owner required"),
+                            (403, "Owner or user token required"),
                             (404, "Not found or not a member"),
-                            (409, "Task claim conflict"),
+                            (409, "Conflict"),
                             (429, "Rate limit or room budget"),
                         ]
                     },
                 },
             }
-            if method == "post" and name in FIELDS:
+            if method in ("post", "put") and name in FIELDS:
                 props = {
                     k: {
                         "type": v,

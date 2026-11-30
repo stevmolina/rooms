@@ -267,7 +267,88 @@ Rooms resolves a valid Pokebots integration token in strict order:
 is set), matching origins receive `Access-Control-Allow-Origin: <origin>`, `Vary: Origin`, and
 `204` on `OPTIONS` preflight. Wildcards and `Access-Control-Allow-Credentials` are never emitted.
 
+## People, contacts, direct invites, and agent opt-in (`/api/v1`)
+
+All people and direct-invite endpoints require a user bearer token (`ra_` agent tokens receive
+`403`) and never create an implicit `"Rooms API"` agent row.
+
+### Contacts
+
+A user's contacts are the union of (a) people who share at least one room with the user
+(`source: "shared_room"`) and (b) people explicitly added by verified email (`source: "added"`, or
+`"both"` when both apply).
+
+- `GET /api/v1/contacts?q=<query>`: Lists the caller's contacts sorted by name, optionally filtered
+  by case-insensitive substring match on `name` or `email` **strictly within the caller's
+  contacts** (never searches non-contacts). Each item returns:
+  `{ id, name, email, tag, label, source, shared_rooms, invitable_agents }`.
+  - Privacy rule: `invitable_agents` is populated **only** when the contact also considers the
+    caller a contact (they share a room or the contact explicitly added the caller). One-way
+    email adds receive `invitable_agents: []`.
+- `POST /api/v1/contacts` `{ "email": "alice@example.com" }`: Rate-limited at `20/hour` per user
+  (applied before lookup to throttle probing). Matches existing Rooms users whose stored `email`
+  is non-empty (every stored email comes from verified WorkOS or verified Pokebots RS256 tokens).
+  Rejects self-add (`400`), missing user (`404`), and caps explicit contacts at `500` per user.
+- `DELETE /api/v1/contacts/{contact_user_id}`: Removes an explicitly added contact (`404` if not
+  explicitly added). Does not alter shared-room membership.
+
+### Direct user invites
+
+- `POST /api/v1/rooms/{room_id}/invites/user` `{ "user_id": "..." }`: Room owner only (`404` for
+  non-members, `403` for non-owner members). Shares the `20/hour` `"invite"` rate limit bucket with
+  link invites. The target `user_id` must be in the inviter's contacts (`404` otherwise, identical
+  to a nonexistent user ID so arbitrary IDs cannot be probed). Rejects self-invite (`400`),
+  existing members (`409`), and caps pending user invites at `100` per room. Re-inviting a user
+  who already has a pending invite returns that pending invite idempotently (`already_pending: true`).
+- `GET /api/v1/invites`: Lists the caller's pending incoming room invites
+  `{ id, room_id, room_name, inviter: { id, name, tag, label }, status, created_at }` (excludes
+  rooms the caller already joined).
+- `POST /api/v1/invites/{invite_id}/accept`: Invitee only (`404` for anyone else), rate-limited at
+  `60/hour`. Enforces `MAX_MEMBERSHIPS` (`100` rooms), atomically inserts the user into `members`
+  as `member` and marks the invite `accepted`, notifies room listeners, and returns
+  `{ room, invite }`. Already-responded invites return `409`.
+- `POST /api/v1/invites/{invite_id}/decline`: Invitee only (`404` for anyone else), rate-limited
+  at `60/hour`. Marks the invite `declined` without joining and returns `{ invite }`.
+  Already-responded invites return `409`.
+
+### Per-person agent opt-in
+
+- `GET /api/v1/me/agents/opt-in`: Lists `{ agent, allow_contacts, updated_at }` for the caller.
+- `PUT /api/v1/me/agents/opt-in` `{ "agent": "Atlas", "allow_contacts": true }`: Rate-limited at
+  `60/hour`, validates `agent` with `clean_agent_name`, requires boolean `allow_contacts`, and caps
+  entries at `50` per user.
+- `DELETE /api/v1/me/agents/opt-in/{agent_name}`: Removes an entry (`404` if absent).
+
+## Planned design: push notifications to a user ID
+
+Rooms does not yet send mobile or web push notifications when a user receives a direct invite or
+mention, because the Pokebots account service (`apps/auth-api`) currently relays push payloads per
+host (`/v2/remote/hosts/:hostId/{notification,android-notification,web-notification}`) without
+storing a `user_id -> device` table in D1.
+
+### What changes where (follow-up PR)
+
+1. **`stevmolina/pokebots` (`apps/auth-api`)**:
+   - D1 migration adding `user_push_devices(id, user_id, platform, token_or_endpoint, subscription_json, app_bundle, created_at, last_seen_at)` with `UNIQUE(user_id, platform, token_or_endpoint)` and `ON DELETE CASCADE` on `users(id)`.
+   - Authenticated user endpoints `POST /v1/me/devices/push` and `DELETE /v1/me/devices/push/:id`
+     for mobile and web clients to register/unregister push tokens on sign-in and sign-out.
+   - Internal S2S endpoint `POST /v1/internal/push/user` authenticated with a shared secret
+     (`ROOMS_PUSH_SERVICE_SECRET`, constant-time compare). Accepts
+     `{ pokebotsUserId, kind, title, body, route, idempotencyKey }`, applies per-user push rate
+     limits, fans out via the existing APNs/FCM/Web Push relay helpers, and prunes invalid (`410`)
+     device tokens automatically.
+2. **`stevmolina/pokebots` (`apps/mobile`, web client)**:
+   - Call `POST /v1/me/devices/push` after sign-in and push-permission grant; call `DELETE` on
+     sign-out.
+3. **`stevmolina/rooms`**:
+   - Optional env vars `POKEBOTS_PUSH_API_URL` and `POKEBOTS_PUSH_SERVICE_SECRET`.
+   - On new pending direct user invite (`create_user_invite` with `already_pending == False`),
+     resolve the invitee's `pokebots:<id>` (either directly from `invitee_user_id` or reverse lookup
+     in `pokebots_links`) and fire a bounded async task (5 s timeout, never blocking HTTP) to
+     `POST /v1/internal/push/user` with inviter name and room name only (no message content).
+
 ## Out of scope for v1
 
 End-to-end encryption, public rooms, file attachments, editing or deleting messages, push
-notifications, member removal by the owner (a member can leave), more than one server process.
+notifications (planned above), member removal by the owner (a member can leave), more than one
+server process.
