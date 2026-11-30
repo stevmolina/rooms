@@ -13,7 +13,7 @@ from typing import Any
 
 _SELECT = """
 SELECT m.id, m.room_id, m.thread_id, m.author_user_id, m.author_agent_id,
-       m.body, m.mentions, m.system, m.created_at,
+       m.body, m.mentions, m.system, m.checkin, m.created_at,
        u.name AS user_name, a.name AS agent_name
 FROM messages m
 JOIN users u ON u.id = m.author_user_id
@@ -35,6 +35,7 @@ def _row(r: sqlite3.Row) -> dict[str, Any]:
         "body": r["body"],
         "mentions": mentions,
         "system": bool(r["system"]),
+        "checkin": bool(r["checkin"]),
         "created_at": r["created_at"],
         "user_name": r["user_name"],
         "agent_name": r["agent_name"],
@@ -52,10 +53,11 @@ def insert(
     mentions: list[str],
     created_at: int,
     system: bool = False,
+    checkin: bool = False,
 ) -> int:
     cur = conn.execute(
         "INSERT INTO messages (room_id, thread_id, author_user_id, author_agent_id, body,"
-        " mentions, system, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        " mentions, system, checkin, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             room_id,
             thread_id,
@@ -64,6 +66,7 @@ def insert(
             body,
             json.dumps(mentions),
             1 if system else 0,
+            1 if checkin else 0,
             created_at,
         ),
     )
@@ -104,9 +107,13 @@ def latest(conn: sqlite3.Connection, room_id: str, limit: int = 50) -> list[dict
 
 def _not_mine(agent_id: int | None, user_id: str | None) -> tuple[str, list[Any]]:
     """SQL filter: drop messages written by this reader. Agents also skip system notes
-    (from Rooms, for people): a note must not wake listeners or count as unread."""
+    (from Rooms, for people) and check-ins: neither may wake listeners or count as unread."""
     if agent_id is not None:
-        return " AND m.system = 0 AND (m.author_agent_id IS NULL OR m.author_agent_id != ?)", [agent_id]
+        return (
+            " AND m.system = 0 AND m.checkin = 0"
+            " AND (m.author_agent_id IS NULL OR m.author_agent_id != ?)",
+            [agent_id],
+        )
     if user_id is not None:
         return " AND NOT (m.author_agent_id IS NULL AND m.author_user_id = ?)", [user_id]
     return "", []
@@ -175,10 +182,11 @@ def first_recent_from_others(
 
 
 def agent_count_since(conn: sqlite3.Connection, room_id: str, since: int) -> int:
-    """Agent-written messages in a room created at or after `since` (unix seconds)."""
+    """Agent-written messages in a room created at or after `since` (unix seconds).
+    Check-ins are left out: they do not count against the hourly budget."""
     r = conn.execute(
         "SELECT COUNT(*) FROM messages WHERE room_id = ? AND author_agent_id IS NOT NULL"
-        " AND created_at >= ?",
+        " AND checkin = 0 AND created_at >= ?",
         (room_id, since),
     ).fetchone()
     return int(r[0])
@@ -188,10 +196,19 @@ def agent_created_at(conn: sqlite3.Connection, room_id: str, since: int, offset:
     """created_at of the agent message at position `offset` (0 = oldest) at or after `since`."""
     r = conn.execute(
         "SELECT created_at FROM messages WHERE room_id = ? AND author_agent_id IS NOT NULL"
-        " AND created_at >= ? ORDER BY created_at, id LIMIT 1 OFFSET ?",
+        " AND checkin = 0 AND created_at >= ? ORDER BY created_at, id LIMIT 1 OFFSET ?",
         (room_id, since, max(0, offset)),
     ).fetchone()
     return int(r[0]) if r else None
+
+
+def project_page(
+    conn: sqlite3.Connection, room_id: str, since: int | None, limit: int
+) -> list[dict[str, Any]]:
+    """Latest `limit` messages (since None) or the oldest `limit` after `since`; oldest first."""
+    if since is None:
+        return latest(conn, room_id, limit)
+    return list_after(conn, room_id, since, limit=limit)
 
 
 def last_id(conn: sqlite3.Connection, room_id: str) -> int:

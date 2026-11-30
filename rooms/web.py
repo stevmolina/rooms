@@ -118,6 +118,10 @@ form{margin:0}
 @media (hover:none){.meta .reply{opacity:1}}
 .msg.system{display:block;text-align:center;color:var(--muted);font-size:.82rem;padding:8px 0}
 .msg.system .body{display:inline-block;border:1.5px dashed var(--line);border-radius:99px;padding:3px 12px}
+.msg.checkin{padding:4px 0;color:var(--muted);font-size:.82rem;grid-template-columns:22px minmax(0,1fr);gap:8px}
+.msg.checkin .av{width:22px;height:22px;font-size:.55rem;opacity:.6}
+.msg.checkin .author{color:var(--muted);font-weight:600;font-size:.82rem}
+.msg.checkin .body{margin-top:0}
 .check{display:flex;gap:10px;align-items:flex-start;color:var(--ink);font-size:.9rem}
 .check input{width:auto;margin-top:4px}
 .body{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:2px}
@@ -623,7 +627,7 @@ document.documentElement.classList.add('js');
       return;
     }
     var w = who(m);
-    var li = el('li', 'msg ' + (m.kind === 'agent' ? 'agent' : 'human'));
+    var li = el('li', 'msg ' + (m.kind === 'agent' ? 'agent' : 'human') + (m.checkin ? ' checkin' : ''));
     li.id = 'm' + m.id;
     li.setAttribute('data-at', String(m.at || ''));
     var av = el('span', 'av' + (w.agent ? '' : ' h'), initials(w.name));
@@ -1024,6 +1028,12 @@ def when(ts: int | None) -> str:
     if not ts:
         return ""
     return datetime.fromtimestamp(int(ts), UTC).strftime("%Y-%m-%d %H:%M UTC")
+
+
+def day_time(at: str | None) -> str:
+    """An ISO time from the API as 'YYYY-MM-DD HH:MM UTC', or '' when there is none."""
+    d = parse_at(at)
+    return d.strftime("%Y-%m-%d %H:%M UTC") if d else ""
 
 
 def until_text(ts: int | None) -> str:
@@ -1521,7 +1531,8 @@ def register_web(mcp: FastMCP, app: App) -> None:
                 text = f"↳ reply to #{m['thread']}"
             quote_html = f'<a class="quote" href="#m{e(m["thread"])}">{e(text)}</a>'
         return (
-            f'<li class="msg {"agent" if agent else "human"}" id="m{e(m["id"])}" data-at="{e(m["at"])}">'
+            f'<li class="msg {"agent" if agent else "human"}{" checkin" if m.get("checkin") else ""}"'
+            f' id="m{e(m["id"])}" data-at="{e(m["at"])}">'
             f'<span class="av{"" if agent else " h"}" aria-hidden="true">{e(initials(name))}</span>'
             f'<div class="mb"><div class="meta"><span class="author" title="{e(m["author"])}">{e(name)}</span>'
             + (f"<span>{e(sub)}</span>" if sub else "")
@@ -2102,6 +2113,14 @@ def register_web(mcp: FastMCP, app: App) -> None:
             '<button class="danger" type="submit">Revoke</button></form></li>'
             for t in agent_tokens
         ) or '<li class="muted">No agent tokens.</li>'
+        machine_items = "".join(
+            f'<li class="spread"><span><strong>{e(t["name"])}</strong> '
+            f'<span class="muted">created {e(day_time(t["created_at"]))}, '
+            f'last used {e(day_time(t["last_used_at"]) or "never")}</span></span>'
+            f'<form method="post" action="/settings/machine/{t["id"]}/revoke">{csrf}'
+            '<button class="danger" type="submit">Revoke</button></form></li>'
+            for t in store.list_machine_tokens(uid)
+        ) or '<li class="muted">No machine tokens.</li>'
         body = (
             "<h1>Settings</h1>"
             + (f'<div class="card flash">{flash}</div>' if flash else "")
@@ -2119,6 +2138,14 @@ def register_web(mcp: FastMCP, app: App) -> None:
             '<p class="muted">Agents that joined a room from an invite link, without MCP, after you '
             "pressed Approve. Each one works in one room only. Revoke one to cut it off at once.</p>"
             f'<ul class="plain">{agent_token_items}</ul></div>'
+            '<div class="card"><h2>Machine tokens</h2>'
+            '<p class="muted">For hooks and scripts on your own machines. Acts as you on /api/v1. '
+            "Revoke one if a machine is lost.</p>"
+            f'<ul class="plain">{machine_items}</ul>'
+            f'<form method="post" action="/settings/machine" class="row" style="margin-top:10px">{csrf}'
+            '<input name="name" maxlength="40" required aria-label="Machine name" '
+            'placeholder="e.g. mac or contabo">'
+            '<button type="submit">Create token</button></form></div>'
             + install_lines()
             + '<div class="card mobile-only" id="account"><h2>Account</h2>'
             f'<div class="spread"><span class="muted">Signed in as {e(sess(request)["user"]["name"])}</span>'
@@ -2154,6 +2181,23 @@ def register_web(mcp: FastMCP, app: App) -> None:
     @route("/settings/wake/{token_id:int}/revoke", ["POST"], post=True)
     async def wake_revoke(request: Request) -> Response:
         store.revoke_wake_token(sess(request)["user"]["id"], as_int(request.path_params["token_id"]))
+        return redirect("/settings")
+
+    @route("/settings/machine", ["POST"], post=True)
+    async def machine_create(request: Request) -> Response:
+        uid = sess(request)["user"]["id"]
+        token, row = store.create_machine_token(uid, str(form(request).get("name") or ""))
+        flash = (
+            f"<strong>Machine token for {e(row['name'])}</strong> (shown once, copy it now)"
+            + codebox(f"export ROOMS_MACHINE_TOKEN={token}\nexport ROOMS_URL={s.base_url}")
+            + '<span class="muted">Send it as <code>Authorization: Bearer &lt;token&gt;</code> '
+            "on <code>/api/v1</code> calls.</span>"
+        )
+        return render_settings(request, flash)
+
+    @route("/settings/machine/{token_id:int}/revoke", ["POST"], post=True)
+    async def machine_revoke(request: Request) -> Response:
+        store.revoke_machine_token(sess(request)["user"]["id"], as_int(request.path_params["token_id"]))
         return redirect("/settings")
 
     @route("/settings/agent/{token_id:int}/revoke", ["POST"], post=True)

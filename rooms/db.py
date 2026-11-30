@@ -241,6 +241,19 @@ CREATE INDEX IF NOT EXISTS room_user_invites_room ON room_user_invites(room_id, 
 CREATE UNIQUE INDEX IF NOT EXISTS room_user_invites_pending_unique
     ON room_user_invites(room_id, invitee_user_id) WHERE status = 'pending';
 
+-- Per-person tokens for hooks and scripts on the person's own machines. They act as
+-- the person on /api/v1 only. No expiry; the person revokes one when a machine is lost.
+CREATE TABLE IF NOT EXISTS machine_tokens (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    token_hash   TEXT NOT NULL UNIQUE,
+    user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name         TEXT NOT NULL,
+    created_at   INTEGER NOT NULL,
+    last_used_at INTEGER,
+    revoked      INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS machine_tokens_user ON machine_tokens(user_id);
+
 -- Per-person opt-in declaring which of a user's agents may be invited by contacts.
 CREATE TABLE IF NOT EXISTS agent_invite_opt_in (
     user_id        TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -261,6 +274,10 @@ MIGRATIONS: list[tuple[str, str, str]] = [
     # created from that commit gains the column here. 0 is already in the past,
     # so those leftover pending rows are expired. Production never had the table.
     ("room_user_invites", "expires_at", "INTEGER NOT NULL DEFAULT 0"),
+    # A project room is the one room per (owner, repo) that agents check in to.
+    ("rooms", "project_key", "TEXT"),
+    # A check-in is a one-line "started work" post from an agent; it is exempt from the loop cap.
+    ("messages", "checkin", "INTEGER NOT NULL DEFAULT 0"),
 ]
 
 
@@ -289,6 +306,11 @@ class Database:
                 cols = {r["name"] for r in self.conn.execute(f"PRAGMA table_info({table})")}
                 if column not in cols:
                     self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+            # After the migrations: an old database has no project_key column when SCHEMA runs.
+            self.conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS rooms_project ON rooms(owner_id, project_key)"
+                " WHERE project_key IS NOT NULL"
+            )
 
     @contextmanager
     def tx(self) -> Iterator[sqlite3.Connection]:

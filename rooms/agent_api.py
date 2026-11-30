@@ -233,6 +233,12 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
             raise Invalid(f"{name} is out of range")
         return n
 
+    def as_flag(value: Any) -> bool:
+        """A JSON boolean or 1, or "true"/"1"/"yes" from a form field."""
+        if isinstance(value, str):
+            return value.strip().lower() in ("true", "1", "yes")
+        return value is True or (type(value) is int and value == 1)
+
     allowed_cors = set(s.cors_origins)
 
     def apply_cors(request: Request, resp: Response) -> Response:
@@ -247,6 +253,35 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
         if origin and origin in allowed_cors:
             resp.headers["Access-Control-Allow-Origin"] = origin
         return resp
+
+    def person_grant(request: Request, user_id: str) -> dict[str, Any]:
+        """What a signed-in person (user token or machine token) may do on /api/v1."""
+        path = request.url.path
+        if path == "/api/v1/me" or path.startswith(
+            ("/api/v1/me/", "/api/v1/contacts", "/api/v1/invites")
+        ) or "/invites/user" in path:
+            return {
+                "user_id": user_id,
+                "agent": "Rooms API",
+                "agent_id": None,
+                "room_id": None,
+                "person": True,
+            }
+        agent_param = request.query_params.get("agent")
+        agent = store.agent(user_id, agent_param or "Rooms API")
+        return {
+            "user_id": user_id,
+            "agent": agent["name"],
+            "agent_id": agent["id"],
+            "room_id": None,
+            "person": not agent_param,
+        }
+
+    async def still_valid(token: str) -> bool:
+        """The bearer behind a long poll is still good (user token or machine token)."""
+        if token.startswith("rm_"):
+            return store.resolve_machine_token(token) is not None
+        return await verify_user_token(token) is not None
 
     def api(path: str, methods: list[str], *, auth: bool = True):
         """Register a JSON route: security headers, clean JSON errors and, with
@@ -283,34 +318,22 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
                             and not token.startswith("ra_")
                             and token
                         ):
-                            verified = await verify_user_token(token)
-                            claims = verified.claims if verified else {}
-                            if claims and claims.get("sub") and claims.get("email") is not None:
-                                user = store.ensure_user(
-                                    str(claims["sub"]),
-                                    str(claims["email"]),
-                                    str(claims.get("name") or ""),
-                                )
-                                if request.url.path == "/api/v1/me" or request.url.path.startswith(
-                                    ("/api/v1/me/", "/api/v1/contacts", "/api/v1/invites")
-                                ) or "/invites/user" in request.url.path:
-                                    grant = {
-                                        "user_id": user["id"],
-                                        "agent": "Rooms API",
-                                        "agent_id": None,
-                                        "room_id": None,
-                                        "person": True,
-                                    }
-                                else:
-                                    agent_param = request.query_params.get("agent")
-                                    agent = store.agent(user["id"], agent_param or "Rooms API")
-                                    grant = {
-                                        "user_id": user["id"],
-                                        "agent": agent["name"],
-                                        "agent_id": agent["id"],
-                                        "room_id": None,
-                                        "person": not agent_param,
-                                    }
+                            if token.startswith("rm_"):
+                                # A machine token acts as its person, like a user sign-in token.
+                                machine = store.resolve_machine_token(token)
+                                if machine:
+                                    grant = person_grant(request, machine["user_id"])
+                                    grant["machine"] = True
+                            else:
+                                verified = await verify_user_token(token)
+                                claims = verified.claims if verified else {}
+                                if claims and claims.get("sub") and claims.get("email") is not None:
+                                    user = store.ensure_user(
+                                        str(claims["sub"]),
+                                        str(claims["email"]),
+                                        str(claims.get("name") or ""),
+                                    )
+                                    grant = person_grant(request, user["id"])
                         if not grant:
                             raise Unauthenticated(
                                 "invalid or expired bearer token"
@@ -324,7 +347,7 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
                         auth
                         and request.url.path.endswith("/wait")
                         and request.state.grant["room_id"] is None
-                        and await verify_user_token(request.state.token) is None
+                        and not await still_valid(request.state.token)
                     ):
                         raise Unauthenticated("invalid or expired bearer token")
                 except Unauthenticated as exc:
@@ -544,6 +567,7 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
             agent_name=None if g.get("person") else g["agent"],
             thread=as_int(data.get("thread"), "thread"),
             mentions=mentions,
+            checkin=as_flag(data.get("checkin")),
         )
         app.notifier.bump(room_id)
         if g.get("person") and status is None:
@@ -964,6 +988,46 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
             g["user_id"], str(request.path_params.get("agent_name") or "")
         )
         return JSONResponse({"removed": True})
+
+    @api("/api/v1/project-room", ["POST"])
+    async def project_room(request: Request) -> Response:
+        g = user_only(request)
+        data = await body(request)
+        out = store.project_room(
+            g["user_id"],
+            str(data.get("key") or ""),
+            since=as_int(data.get("since"), "since"),
+            limit=as_int(data.get("limit"), "limit") or 20,
+        )
+        return JSONResponse(out)
+
+    def person_only(request: Request) -> dict[str, Any]:
+        """Machine tokens manage nothing about machine tokens: that needs a real sign-in."""
+        g = user_only(request)
+        if g.get("machine"):
+            raise Forbidden("a machine token cannot manage machine tokens")
+        return g
+
+    @api("/api/v1/me/machine-tokens", ["GET"])
+    async def machine_tokens_list(request: Request) -> Response:
+        g = person_only(request)
+        return JSONResponse({"machine_tokens": store.list_machine_tokens(g["user_id"])})
+
+    @api("/api/v1/me/machine-tokens", ["POST"])
+    async def machine_tokens_create(request: Request) -> Response:
+        g = person_only(request)
+        data = await body(request)
+        token, row = store.create_machine_token(g["user_id"], str(data.get("name") or ""))
+        return JSONResponse({"token": token, "machine_token": row})
+
+    @api("/api/v1/me/machine-tokens/{token_id}", ["DELETE"])
+    async def machine_tokens_revoke(request: Request) -> Response:
+        g = person_only(request)
+        token_id = as_int(request.path_params.get("token_id"), "token_id")
+        if token_id is None:
+            raise NotFound("machine token not found")
+        store.revoke_machine_token(g["user_id"], token_id)
+        return JSONResponse({"revoked": True})
 
     @mcp.custom_route("/api/v1/openapi.json", methods=["GET"])
     async def openapi(request: Request) -> Response:

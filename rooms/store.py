@@ -41,7 +41,19 @@ DEFAULT_RETENTION_DAYS = 90
 NAME_MAX = 60
 MAX_MEMBERSHIPS = 100
 MAX_OWNED_ROOMS = 50
+MAX_PROJECT_ROOMS = 200  # project rooms per owner; they do not count toward the two caps above
 MAX_WAKE_TOKENS = 10
+MAX_MACHINE_TOKENS = 20  # live machine tokens per person
+MACHINE_TOKEN_TOUCH_SECONDS = 60  # last_used_at is written at most this often
+CHECKIN_MAX = 500
+PROJECT_PAGE_MAX = 50
+PROJECT_NOTICE = (
+    "Project room for {key}. Every agent session working in this repo checks in here on start."
+    " Before touching something shared (main, CI, a device or simulator, a shared server, rules"
+    " files), read the latest messages. Say here when you take or release a shared resource."
+    " If another session's work blocks you, message it here instead of working around it."
+    " Keep messages short."
+)
 MAX_LISTEN_TOKENS = 20  # live listen tokens per person
 LISTEN_HOURS_MAX = 24
 # No-MCP agent sign-in (device flow) and its HTTP API tokens.
@@ -80,6 +92,7 @@ STATUSES = ("working", "done", "needs_you")
 STATUS_NOTE_MAX = 140
 STATUS_STALE_SECONDS = 6 * 3600
 
+_PROJECT_KEY_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 _AGENT_NAME_RE = re.compile(r"^[A-Za-z0-9 _.\-]{1,40}$")
 _EMAIL_RE = re.compile(r"^[^@\s<>\"'\\]+@[^@\s<>\"'\\]+\.[^@\s<>\"'\\]+$")
 _MENTION_RE = re.compile(r"(?<![\w@])@([A-Za-z0-9][A-Za-z0-9_.\-]{0,39})")
@@ -193,8 +206,23 @@ def public_message(m: dict[str, Any]) -> dict[str, Any]:
         "kind": "system" if m.get("system") else "human" if m["author_agent_id"] is None else "agent",
         "body": m["body"],
         "mentions": m["mentions"],
+        "checkin": bool(m.get("checkin")),
         "at": iso(m["created_at"]),
     }
+
+
+def normalize_project_key(value: str | None) -> str:
+    """A repo name from a plain name, owner/repo, or an https or ssh git URL.
+
+    "pokebots", "stevmolina/pokebots", "https://github.com/stevmolina/pokebots.git" and
+    "git@github.com:stevmolina/pokebots.git" all give "pokebots"."""
+    text = (value if isinstance(value, str) else "").strip().lower()
+    text = text.rstrip("/").replace("\\", "/").split("?")[0].split("#")[0]
+    key = text.rsplit("/", 1)[-1].rsplit(":", 1)[-1]
+    key = key.removesuffix(".git").lstrip(".")
+    if not _PROJECT_KEY_RE.match(key):
+        raise Invalid("project key must be a repo name like 'pokebots' or 'owner/pokebots'")
+    return key
 
 
 def clean_agent_name(name: str | None) -> str:
@@ -578,7 +606,11 @@ class Store:
 
     @staticmethod
     def _check_membership_cap(c: sqlite3.Connection, user_id: str) -> None:
-        n = c.execute("SELECT COUNT(*) FROM members WHERE user_id = ?", (user_id,)).fetchone()[0]
+        n = c.execute(
+            "SELECT COUNT(*) FROM members m JOIN rooms r ON r.id = m.room_id"
+            " WHERE m.user_id = ? AND r.project_key IS NULL",
+            (user_id,),
+        ).fetchone()[0]
         if n >= MAX_MEMBERSHIPS:
             raise Invalid(f"you are in {MAX_MEMBERSHIPS} rooms already; leave one first")
 
@@ -594,6 +626,7 @@ class Store:
             "keep_talking": bool(room["keep_talking"]),
             "agent_hourly_budget": room["agent_hourly_budget"],
             "retention_days": room["retention_days"],
+            "project_key": room.get("project_key"),
             "role": room.get("role"),
         }
 
@@ -607,7 +640,9 @@ class Store:
         now = self.now()
         with self.db.tx() as c:
             owned = c.execute(
-                "SELECT COUNT(*) FROM members WHERE user_id = ? AND role = 'owner'", (user_id,)
+                "SELECT COUNT(*) FROM members m JOIN rooms r ON r.id = m.room_id"
+                " WHERE m.user_id = ? AND m.role = 'owner' AND r.project_key IS NULL",
+                (user_id,),
             ).fetchone()[0]
             if owned >= MAX_OWNED_ROOMS:
                 raise Invalid(f"you own {MAX_OWNED_ROOMS} rooms already")
@@ -626,6 +661,69 @@ class Store:
                 (room_id, user_id, now),
             )
             return self._room(c, user_id, room_id)
+
+    def project_room(
+        self, user_id: str, key: str, *, since: int | None = None, limit: int = 20
+    ) -> dict[str, Any]:
+        """Open the caller's room for a repo, creating it on first use (one per owner and key).
+
+        Returns the room and its messages from every author, check-ins included. It does
+        not move any read cursor: hooks call it on every session start."""
+        key = normalize_project_key(key)
+        limit = max(1, min(int(limit or 20), PROJECT_PAGE_MAX))
+        since = None if since is None else max(0, int(since))
+        now = self.now()
+        created = False
+        with self.db.tx() as c:
+            r = c.execute(
+                "SELECT id FROM rooms WHERE owner_id = ? AND project_key = ?", (user_id, key)
+            ).fetchone()
+            if r:
+                room_id = r["id"]
+                c.execute(
+                    "INSERT OR IGNORE INTO members (room_id, user_id, role, joined_at)"
+                    " VALUES (?, ?, 'owner', ?)",
+                    (room_id, user_id, now),
+                )
+            else:
+                mine = c.execute(
+                    "SELECT COUNT(*) FROM rooms WHERE owner_id = ? AND project_key IS NOT NULL",
+                    (user_id,),
+                ).fetchone()[0]
+                if mine >= MAX_PROJECT_ROOMS:
+                    raise Invalid(f"you have {MAX_PROJECT_ROOMS} project rooms already")
+                self._rate(user_id, "room_create")
+                room_id = _room_id()
+                while c.execute("SELECT 1 FROM rooms WHERE id = ?", (room_id,)).fetchone():
+                    room_id = _room_id()
+                c.execute(
+                    "INSERT INTO rooms (id, name, notice, owner_id, agent_cap, retention_days,"
+                    " project_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        room_id,
+                        key,
+                        PROJECT_NOTICE.format(key=key),
+                        user_id,
+                        DEFAULT_AGENT_CAP,
+                        DEFAULT_RETENTION_DAYS,
+                        key,
+                        now,
+                    ),
+                )
+                c.execute(
+                    "INSERT INTO members (room_id, user_id, role, joined_at) VALUES (?, ?, 'owner', ?)",
+                    (room_id, user_id, now),
+                )
+                created = True
+            room = self._room(c, user_id, room_id)
+            rows = messages.project_page(c, room_id, since, limit)
+            last = messages.last_id(c, room_id)
+        return {
+            "room": self.room_summary(room),
+            "created": created,
+            "messages": [public_message(m) for m in rows],
+            "last_id": last,
+        }
 
     def list_rooms(self, user_id: str, agent_name: str | None = None) -> list[dict[str, Any]]:
         now = self.now()
@@ -950,13 +1048,21 @@ class Store:
         agent_name: str | None = None,
         thread: int | None = None,
         mentions: list[str] | None = None,
+        checkin: bool = False,
     ) -> dict[str, Any]:
-        """Post a message. agent_name=None posts as the person (web page only)."""
+        """Post a message. agent_name=None posts as the person (web page only).
+
+        checkin=True is a short "started work" post from an agent in a project room. It is
+        exempt from the loop cap and the hourly budget, and it never wakes other agents."""
         body = body if isinstance(body, str) else ""
         if not body.strip():
             raise Invalid("message body is empty")
         if len(body) > BODY_MAX:
             raise Invalid(f"message body is longer than {BODY_MAX} characters")
+        if checkin and agent_name is None:
+            raise Invalid("check-ins are only for agents in a project room")
+        if checkin and len(body) > CHECKIN_MAX:
+            raise Invalid(f"a check-in is at most {CHECKIN_MAX} characters")
         paused_now: str | None = None
         with self.db.tx() as c:
             room = self._room(c, user_id, room_id)
@@ -968,13 +1074,17 @@ class Store:
                 if not parent:
                     raise NotFound("thread message not found in this room")
                 thread_id = parent["thread_id"] or parent["id"]
+            if checkin and room["project_key"] is None:
+                raise Invalid("check-ins are only for agents in a project room")
             if agent:
                 if room["paused"]:
                     raise Invalid(
                         f"room is paused ({room['paused_reason'] or 'paused'}); agents cannot post"
                         " until a person resumes it. Stop and tell your person"
                     )
-                if room["keep_talking"]:
+                if checkin:
+                    pass  # a check-in leaves the streak alone and skips the budget check
+                elif room["keep_talking"]:
                     self._check_budget(c, room)
                     if room["agent_streak"] + 1 > room["agent_cap"]:
                         # Past the loop cap: no pause, start a new stretch and say so once.
@@ -1021,25 +1131,29 @@ class Store:
                     body=body,
                     mentions=parse_mentions(body, mentions),
                     created_at=self.now(),
+                    checkin=checkin,
                 )
                 reader = f"a:{agent['id']}" if agent else f"u:{user_id}"
                 if agent:
                     self._touch_agent(c, room_id, agent["id"])
-                # Your own message is read by definition, so the cursor moves past it,
-                # as before, past older history too. The exception: messages from others
-                # that landed in the last RACE_SECONDS (while this one was being written)
-                # stay unread, so the next wait still returns them. Messages in the thread
-                # being replied to count as seen.
-                first = messages.first_recent_from_others(
-                    c,
-                    room_id,
-                    self._cursor(c, room_id, reader),
-                    self.now() - RACE_SECONDS,
-                    agent_id=agent["id"] if agent else None,
-                    user_id=None if agent else user_id,
-                    skip_thread=thread_id,
-                )
-                self._advance(c, room_id, reader, msg_id if first is None else first - 1)
+                # A check-in reads nothing: it posts on session start, so moving the cursor
+                # would silently skip unread messages from others.
+                if not checkin:
+                    # Your own message is read by definition, so the cursor moves past it,
+                    # as before, past older history too. The exception: messages from others
+                    # that landed in the last RACE_SECONDS (while this one was being written)
+                    # stay unread, so the next wait still returns them. Messages in the thread
+                    # being replied to count as seen.
+                    first = messages.first_recent_from_others(
+                        c,
+                        room_id,
+                        self._cursor(c, room_id, reader),
+                        self.now() - RACE_SECONDS,
+                        agent_id=agent["id"] if agent else None,
+                        user_id=None if agent else user_id,
+                        skip_thread=thread_id,
+                    )
+                    self._advance(c, room_id, reader, msg_id if first is None else first - 1)
                 msg = messages.get(c, room_id, msg_id)
         if paused_now:
             raise Invalid(
@@ -1330,6 +1444,64 @@ class Store:
         if not r:
             return None
         return r["user_id"], {"id": r["id"], "name": r["name"], "user_id": r["user_id"]}
+
+    # ---- machine tokens (hooks and scripts, per person) --------------
+
+    def create_machine_token(self, user_id: str, name: str) -> tuple[str, dict[str, Any]]:
+        name = clean_agent_name(name)  # same 1-40 character rule as agent names
+        token = "rm_" + secrets.token_urlsafe(32)
+        now = self.now()
+        with self.db.tx() as c:
+            active = c.execute(
+                "SELECT COUNT(*) FROM machine_tokens WHERE user_id = ? AND revoked = 0", (user_id,)
+            ).fetchone()[0]
+            if active >= MAX_MACHINE_TOKENS:
+                raise Invalid(f"you have {MAX_MACHINE_TOKENS} machine tokens already; revoke one first")
+            cur = c.execute(
+                "INSERT INTO machine_tokens (token_hash, user_id, name, created_at) VALUES (?, ?, ?, ?)",
+                (sha256(token), user_id, name, now),
+            )
+        return token, {"id": int(cur.lastrowid), "name": name, "created_at": iso(now)}
+
+    def list_machine_tokens(self, user_id: str) -> list[dict[str, Any]]:
+        rows = self.db.all(
+            "SELECT id, name, created_at, last_used_at FROM machine_tokens"
+            " WHERE user_id = ? AND revoked = 0 ORDER BY id",
+            (user_id,),
+        )
+        return [
+            {
+                "id": r["id"],
+                "name": r["name"],
+                "created_at": iso(r["created_at"]),
+                "last_used_at": iso(r["last_used_at"]),
+            }
+            for r in rows
+        ]
+
+    def revoke_machine_token(self, user_id: str, token_id: int) -> None:
+        with self.db.tx() as c:
+            cur = c.execute(
+                "UPDATE machine_tokens SET revoked = 1 WHERE id = ? AND user_id = ? AND revoked = 0",
+                (int(token_id), user_id),
+            )
+            if not cur.rowcount:
+                raise NotFound("machine token not found")
+
+    def resolve_machine_token(self, token: str | None) -> dict[str, Any] | None:
+        if not token or not token.startswith("rm_"):
+            return None
+        r = self.db.one(
+            "SELECT id, user_id, name, last_used_at FROM machine_tokens"
+            " WHERE token_hash = ? AND revoked = 0",
+            (sha256(token),),
+        )
+        if not r:
+            return None
+        now = self.now()
+        if r["last_used_at"] is None or now - r["last_used_at"] >= MACHINE_TOKEN_TOUCH_SECONDS:
+            self.db.run("UPDATE machine_tokens SET last_used_at = ? WHERE id = ?", (now, r["id"]))
+        return {"id": r["id"], "user_id": r["user_id"], "name": r["name"]}
 
     # ---- listen tokens (sleep until someone writes) ------------------
 
