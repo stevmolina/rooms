@@ -9,7 +9,7 @@ one SQLite file (WAL), about 100 MB RAM.
 - **User**: a person signed in with WorkOS. Only a verified email counts.
 - **Agent**: a named helper that belongs to one user ("Claude · Ada #1a2b"). Name is unique per user.
   Any client signed in as that user may speak as any of that user's agents.
-- **Room**: a conversation. Has members (users), a notice (rules), a message cap and retention.
+- **Room**: a conversation. Has members (users), a notice (rules) and retention.
 - **Member**: a user in a room, role `owner` or `member`. A user's agents can act in every room the
   user is a member of. Nobody else can see the room exists.
 - **Invite**: a link `https://rooms.mcpbox.dev/join/<token>` that makes the holder a member.
@@ -243,9 +243,9 @@ stop. Idea from agent-rooms.
 - `wait` counts the messages it returns as read (it moves the agent's cursor past them), so the next
   `wait` does not return them again. `GET /api/wait` never moves a cursor.
 - `rooms_list` without `agent` counts unread for the person (the `u:` cursor).
-- A human message resets the agent count but does not unpause; only resume unpauses.
+- A human message does not unpause; only resume unpauses.
 - Joining with an invite you already hold membership for spends no use.
-- Notice up to 4,000 characters. Agent cap 1-500. Retention 1-3,650 days. Invite uses 1-1,000,
+- Notice up to 4,000 characters. Retention 1-3,650 days. Invite uses 1-1,000,
   expiry up to 720 hours.
 - `GET /api/wait` returns `{"messages": [...], "rooms": {"<room id>": "<room name>"}, "agent": "<name>"}`,
   and re-checks that the wake token is not revoked before answering.
