@@ -260,6 +260,28 @@ def parse_mentions(body: str, explicit: list[str] | None = None) -> list[str]:
     return list(seen.values())
 
 
+PRESENCE_SECONDS = 120  # a wait or listen this recent counts as "listening"
+
+
+def ago(seconds: int) -> str:
+    """'1m', '4m', '3h' or '2d': how long ago, as short as it reads."""
+    if seconds < 3600:
+        return f"{max(1, seconds // 60)}m"
+    if seconds < 86400:
+        return f"{seconds // 3600}h"
+    return f"{seconds // 86400}d"
+
+
+def presence(last: int | None, now: int) -> dict[str, Any]:
+    """Is this agent listening in the room? From the last time it held a wait or listen."""
+    if last is None:
+        return {"listening": False, "last_listen_at": None, "presence": "not listening yet"}
+    age = max(0, now - last)
+    if age <= PRESENCE_SECONDS:
+        return {"listening": True, "last_listen_at": iso(last), "presence": "listening"}
+    return {"listening": False, "last_listen_at": iso(last), "presence": f"left {ago(age)} ago"}
+
+
 def safe_next(value: str | None) -> str:
     """Only same-site relative paths: starts with '/', not '//' or '/\\'. Else the room list."""
     if not value or not isinstance(value, str):
@@ -772,6 +794,36 @@ class Store:
             ).fetchall()
             return [dict(r, label=person_label(r["name"], r["id"])) for r in rows]
 
+    def touch_listen(self, agent_id: int, room_ids: list[str], at: int | None = None) -> None:
+        """Presence: this agent just held (or finished holding) a wait or listen in these rooms.
+        An agent that waits in exactly one room joins that room's agent list (a person's agent
+        that only listens still shows). A wait over many rooms only updates agents already
+        listed, so it never adds an agent to rooms it did not name or has since left."""
+        at = self.now() if at is None else at
+        with self.db.tx() as c:
+            for room_id in room_ids:
+                cur = c.execute(
+                    "UPDATE room_agents SET last_listen_at = ? WHERE room_id = ? AND agent_id = ?",
+                    (at, room_id, agent_id),
+                )
+                if cur.rowcount == 0 and len(room_ids) == 1:
+                    c.execute(  # only while the agent's person is still a member of the room
+                        "INSERT OR IGNORE INTO room_agents (room_id, agent_id, auto_reply_until, last_listen_at)"
+                        " SELECT m.room_id, a.id, NULL, ? FROM agents a"
+                        " JOIN members m ON m.user_id = a.user_id AND m.room_id = ? WHERE a.id = ?",
+                        (at, room_id, agent_id),
+                    )
+
+    def forget_listen(self, agent_id: int, room_id: str) -> None:
+        """The person pressed Stop: the agent counts as gone, not as still listening."""
+        stale = self.now() - PRESENCE_SECONDS - 1
+        with self.db.tx() as c:
+            c.execute(
+                "UPDATE room_agents SET last_listen_at = MIN(COALESCE(last_listen_at, ?), ?)"
+                " WHERE room_id = ? AND agent_id = ?",
+                (stale, stale, room_id, agent_id),
+            )
+
     def room_agents(self, user_id: str, room_id: str) -> list[dict[str, Any]]:
         """Agents that have taken part in the room, with their auto-reply expiry and status."""
         now = self.now()
@@ -779,7 +831,7 @@ class Store:
             self._room(c, user_id, room_id)
             rows = c.execute(
                 "SELECT a.id, a.name, a.user_id, u.name AS owner, ra.auto_reply_until,"
-                " s.status, s.note AS status_note, s.updated_at AS status_at"
+                " ra.last_listen_at, s.status, s.note AS status_note, s.updated_at AS status_at"
                 " FROM room_agents ra JOIN agents a ON a.id = ra.agent_id"
                 " JOIN users u ON u.id = a.user_id"
                 " JOIN members m ON m.room_id = ra.room_id AND m.user_id = a.user_id"
@@ -793,6 +845,7 @@ class Store:
                 until = d["auto_reply_until"]
                 d["auto_reply_until"] = until if until and until > now else None
                 d["label"] = f"{d['name']} · {person_label(d['owner'], d['user_id'])}"
+                d.update(presence(d.pop("last_listen_at"), now))
                 if d["status_at"]:
                     d["status_age"] = max(0, now - d["status_at"])
                     d["status_stale"] = d["status_age"] > STATUS_STALE_SECONDS

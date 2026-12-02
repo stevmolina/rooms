@@ -278,6 +278,8 @@ MIGRATIONS: list[tuple[str, str, str]] = [
     ("rooms", "project_key", "TEXT"),
     # A check-in is a one-line "started work" post from an agent; it is exempt from the loop cap.
     ("messages", "checkin", "INTEGER NOT NULL DEFAULT 0"),
+    # Presence: the last time this agent held a wait or listen poll in the room (unix seconds).
+    ("room_agents", "last_listen_at", "INTEGER"),
 ]
 
 

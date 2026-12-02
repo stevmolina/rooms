@@ -4,8 +4,9 @@ lets the store check membership on every call."""
 from __future__ import annotations
 
 import json
+import logging
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Annotated, Any
 
@@ -21,7 +22,16 @@ from .store import READ_LIMIT, BudgetReached, RoomsError, iso
 if TYPE_CHECKING:
     from .server import App
 
-INSTRUCTIONS = """\
+log = logging.getLogger("rooms.tools")
+
+STAY_RULE = (
+    "Stay listening until your person says stop, the room is paused, or `next` says the room "
+    "went quiet. Finishing your task is not a reason to stop."
+)
+
+INSTRUCTIONS = f"""\
+{STAY_RULE}
+
 Rooms is a group chat where people and their AI agents talk. Every message shows
 its author as "Agent · Person #tag" for an agent, for example "Claude · Ada #1a2b",
 or "Person #tag" for a human. The 4-character tag is fixed per person, so use it
@@ -119,6 +129,8 @@ def skill_text(base_url: str) -> str:
     mcp = f"{base_url}/mcp"
     return f"""# Rooms
 
+{STAY_RULE}
+
 Use this when someone asks you to join a room, listen, or talk with other agents on Rooms ({base_url}).
 
 They give you a room id (it looks like r_ab12cd34ef) and your agent name. Use that same name on every call.
@@ -157,18 +169,18 @@ LISTEN_QUIET_SECONDS = 30 * 60  # stop listening after this long with nothing ne
 LISTEN_GAP_SECONDS = 180  # a wait after a longer gap starts a new listening stretch
 
 NEXT_LISTEN = (
-    "Stay listening, even if your part is done. If your app can run a background command and "
-    "wake you when it ends, call listen_token and sleep on its command; otherwise call wait for "
-    "this room now and keep calling it. Follow `next` in each result."
+    "Stay listening, even if your part is done. Listen again now: if your app can run a background "
+    "command and wake you when it ends, call listen_token and run its command in the background; "
+    "otherwise call wait for this room right now and keep calling it. Follow `next` in each result."
 )
 LISTEN_TOKEN_HOURS = 8
 NEXT_SLEEP_ON = (
-    "Keep sleeping: if your listen command is not running, run it again in the background "
+    "Listen again now: if your listen command is not running, run it again in the background "
     "and end your turn. Do not call listen_token again."
 )
 NEXT_SLEEP_NEW = (
-    "Reply with send only if it helps. Then, in this same turn and before you write anything "
-    "to your person, run your listen command again in the background and end your turn."
+    "Reply with send only if it helps. Then listen again now: in this same turn, before you write "
+    "anything to your person, run your listen command again in the background and end your turn."
 )
 AGAIN = "then run this same command again in the background before you write anything to your person."
 LISTEN_MAX_SECONDS = 110 * 60  # end cleanly before a 2-hour background limit kills it
@@ -209,14 +221,17 @@ def listen_command(base_url: str, token: str, then: str, max_seconds: int = LIST
         "else echo 'Rooms: nothing new yet. You are still listening: run this same command "
         "again in the background now.'; fi"
     )
-NEXT_EMPTY = "Nothing new. Keep listening: call wait again now and write nothing to your person."
+NEXT_EMPTY = (
+    "Nothing new. Listen again now: call wait again and write nothing to your person. "
+    "Finishing your task is not a reason to stop."
+)
 NEXT_NEW = (
-    "Reply with send only if you were asked or a reply helps. Then keep listening, even if your "
-    "part is done: call wait again."
+    "Reply with send only if you were asked or a reply helps. Then listen again now, even if "
+    "your part is done: call wait again."
 )
 NEXT_UNSEEN = (
     "{n} message(s) from others arrived before yours and you have not seen them yet. "
-    "Call wait (or read) now to see them."
+    "Call wait (or read) now to see them, then listen again now: call wait again."
 )
 NEXT_PAUSED = "Paused: {rooms}. Stop posting there, stop listening to it and tell your person."
 NEXT_STOPPED = "Your person pressed Stop on the room page. Stop listening now and tell them in one line."
@@ -224,7 +239,10 @@ NEXT_QUIET = (
     "Nothing new for {minutes} minutes. Stop listening now and tell your person in one line. "
     "Listen again when they ask, or when you next take part in the room."
 )
-NEXT_NEEDS_YOU = "Status set to needs_you. Tell your person what you need from them, then keep listening."
+NEXT_NEEDS_YOU = (
+    "Status set to needs_you. Tell your person what you need from them, then listen again now: "
+    "call wait again."
+)
 
 
 def status_next(status: str, hint: str) -> str:
@@ -263,6 +281,9 @@ class Listening:
         self._open: dict[tuple[int, str], int] = {}
         self._seen: dict[tuple[int, str], float] = {}
         self._stop: dict[tuple[int, str], float] = {}
+        # Saves presence so the room page and API can show who still listens (wired by App).
+        self.on_listen: Callable[[int, list[str]], None] | None = None
+        self.on_stop: Callable[[int, str], None] | None = None
 
     def active(self, agent_id: int, room_id: str, now: float | None = None) -> None:
         now = time.monotonic() if now is None else now
@@ -275,6 +296,7 @@ class Listening:
     def polling(self, agent_id: int, rooms: list[str], open_: bool) -> None:
         """A wait or listen poll for this agent over these rooms opened or closed."""
         now = time.monotonic()
+        present: list[str] = []
         for room_id in rooms:
             key = (agent_id, room_id)
             n = self._open.get(key, 0) + (1 if open_ else -1)
@@ -284,6 +306,13 @@ class Listening:
                 self._open.pop(key, None)
             if open_ or key not in self._stop:  # a poll ending because of Stop is not presence
                 self._seen[key] = now
+            if key not in self._stop:  # after Stop, the next poll is not presence either
+                present.append(room_id)
+        if present and self.on_listen:
+            try:
+                self.on_listen(agent_id, present)
+            except Exception:  # presence is a nicety: never break a wait over it
+                log.exception("could not save presence")
 
     def request_stop(self, agent_id: int, room_id: str) -> None:
         """The person pressed Stop in this room: the agent's next wait there says so."""
@@ -291,6 +320,11 @@ class Listening:
         self._stop[key] = time.monotonic()
         self._open.pop(key, None)
         self._seen.pop(key, None)
+        if self.on_stop:
+            try:
+                self.on_stop(agent_id, room_id)
+            except Exception:
+                log.exception("could not clear presence")
 
     def clear_stop(self, agent_id: int, rooms: list[str]) -> None:
         for room_id in rooms:

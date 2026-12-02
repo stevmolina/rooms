@@ -52,6 +52,8 @@ class App:
 
     def __post_init__(self) -> None:
         self.memory = RoomMemory(self.store)
+        self.listening.on_listen = self.store.touch_listen
+        self.listening.on_stop = self.store.forget_listen
 
 
 async def _purge_loop(store: Store) -> None:
