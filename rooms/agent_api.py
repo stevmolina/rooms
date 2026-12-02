@@ -43,6 +43,7 @@ from .store import (
     user_tag,
 )
 from .tools import (
+    AGAIN,
     LISTEN_TOKEN_HOURS,
     NEXT_LISTEN,
     NEXT_NEW,
@@ -659,7 +660,7 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
         app.listening.clear_stop(g["agent_id"], [room_id])
         then = (
             f"Read them with GET {s.base_url}/api/rooms/{room_id}/wait?timeout=0 (your access token), "
-            "reply if it helps, then run this command again."
+            f"reply if it helps, {AGAIN}"
         )
         return JSONResponse(
             {
