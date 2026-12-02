@@ -151,7 +151,6 @@ async def test_send_rate_limit(live: Live):
     store.limits["send"] = store_mod.DEFAULT_LIMITS["send"]
     try:
         room = await make_room(live, "dave", "Chatty")
-        store.update_room(live.sub("dave"), room, agent_cap=100)  # keep the loop cap out of the way
         async with Client(f"{live.url}/mcp", auth=BearerAuth(live.token("dave"))) as client:
             for i in range(30):
                 await client.call_tool("send", {"room": room, "agent": "Fast", "body": f"m{i}"})
@@ -210,7 +209,7 @@ async def test_huge_integers_are_clean_errors(live: Live):
         assert alice.post(f"/r/{room}/send", {"body": "x", "thread": str(10**30)}).status_code == 400
         assert alice.post(f"/r/{room}/invites/{10**30}/revoke").status_code == 400
         assert alice.post(f"/settings/wake/{10**30}/revoke").status_code == 400
-        assert alice.post(f"/r/{room}/settings", {"agent_cap": "9" * 5000}).status_code == 400
+        assert alice.post(f"/r/{room}/settings", {"retention_days": "9" * 5000}).status_code == 400
 
     await asyncio.to_thread(web_checks)
 

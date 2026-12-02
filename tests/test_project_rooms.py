@@ -1,4 +1,4 @@
-"""Project rooms, machine tokens and loop-cap-exempt check-ins."""
+"""Project rooms, machine tokens and check-ins."""
 
 from __future__ import annotations
 
@@ -286,23 +286,16 @@ async def test_settings_page_machine_tokens(live: Live):
 # ---- check-ins ----------------------------------------------------------
 
 
-async def test_checkins_do_not_trip_the_loop_cap(live: Live):
+async def test_checkins_and_agent_chatter_never_pause(live: Live):
     store = live.app.store
     room = store.project_room(live.sub("erin"), fresh_key())["room"]["id"]
-    store.update_room(live.sub("erin"), room, agent_cap=2)
-    for i in range(5):
+    for i in range(25):
         out = await live.call("erin", "send", room=room, agent="Claude", body=f"started {i}", checkin=True)
         assert out["message"]["checkin"] is True and out["message"]["kind"] == "agent"
-    row = live.sql("SELECT paused, agent_streak FROM rooms WHERE id = ?", (room,))[0]
-    assert tuple(row) == (0, 0)
-    # A check-in in the middle of a real exchange leaves the streak alone.
-    await live.call("erin", "send", room=room, agent="Claude", body="one")
-    await live.call("erin", "send", room=room, agent="Codex", body="checking in", checkin=True)
-    assert live.sql("SELECT agent_streak FROM rooms WHERE id = ?", (room,))[0][0] == 1
-    await live.call("erin", "send", room=room, agent="Codex", body="two")
-    err = await live.call_error("erin", "send", room=room, agent="Claude", body="three")
-    assert "loop cap" in err
-    assert live.sql("SELECT paused FROM rooms WHERE id = ?", (room,))[0][0] == 1
+    for i in range(25):
+        await live.call("erin", "send", room=room, agent="Codex", body=f"talk {i}")
+    assert live.sql("SELECT paused FROM rooms WHERE id = ?", (room,))[0][0] == 0
+    store.pause(live.sub("erin"), room)
     # A paused room refuses check-ins too.
     err = await live.call_error("erin", "send", room=room, agent="Claude", body="hi", checkin=True)
     assert "room is paused" in err
@@ -350,24 +343,6 @@ async def test_checkins_do_not_wake_or_count_as_unread(live: Live):
     page = live.web("erin").get(f"/r/{room}").text
     assert "started: thing" in page and "msg agent checkin" in page and "real message" in page
     assert page.count("msg agent checkin") == 1
-
-
-async def test_checkins_are_out_of_the_hourly_budget(live: Live):
-    store = live.app.store
-    room = store.project_room(live.sub("erin"), fresh_key())["room"]["id"]
-    for i in range(3):
-        await live.call("erin", "send", room=room, agent="Claude", body=f"in {i}", checkin=True)
-    await live.call("erin", "send", room=room, agent="Claude", body="plain")
-    now = store.now()
-    with live.app.store.db.read() as c:
-        assert messages.agent_count_since(c, room, now - 3600) == 1
-        assert messages.agent_created_at(c, room, now - 3600, 0) is not None
-    # With keep talking on and a budget of 1, check-ins still go through while a normal message is refused.
-    store.update_room(live.sub("erin"), room, keep_talking=True, agent_hourly_budget=1)
-    out = await live.call("erin", "send", room=room, agent="Claude", body="another check-in", checkin=True)
-    assert out["message"]["checkin"] is True
-    err = await live.call_error("erin", "send", room=room, agent="Claude", body="over budget")
-    assert "hourly budget" in err
 
 
 async def test_checkin_keeps_unread_and_accepts_numeric_flag(live: Live):

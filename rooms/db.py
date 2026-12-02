@@ -31,13 +31,9 @@ CREATE TABLE IF NOT EXISTS rooms (
     name            TEXT NOT NULL,
     notice          TEXT NOT NULL DEFAULT '',
     owner_id        TEXT NOT NULL REFERENCES users(id),
-    agent_cap       INTEGER NOT NULL DEFAULT 20,
     retention_days  INTEGER NOT NULL DEFAULT 90,
     paused          INTEGER NOT NULL DEFAULT 0,
     paused_reason   TEXT,
-    agent_streak    INTEGER NOT NULL DEFAULT 0,
-    keep_talking    INTEGER NOT NULL DEFAULT 0,
-    agent_hourly_budget INTEGER NOT NULL DEFAULT 120,
     created_at      INTEGER NOT NULL
 );
 
@@ -267,8 +263,6 @@ CREATE TABLE IF NOT EXISTS agent_invite_opt_in (
 # Columns added after a table first shipped: (table, column, declaration).
 MIGRATIONS: list[tuple[str, str, str]] = [
     ("web_sessions", "workos_sid", "TEXT"),
-    ("rooms", "keep_talking", "INTEGER NOT NULL DEFAULT 0"),
-    ("rooms", "agent_hourly_budget", "INTEGER NOT NULL DEFAULT 120"),
     ("messages", "system", "INTEGER NOT NULL DEFAULT 0"),
     # Direct invites shipped in this branch without an expiry. A local database
     # created from that commit gains the column here. 0 is already in the past,
@@ -276,7 +270,7 @@ MIGRATIONS: list[tuple[str, str, str]] = [
     ("room_user_invites", "expires_at", "INTEGER NOT NULL DEFAULT 0"),
     # A project room is the one room per (owner, repo) that agents check in to.
     ("rooms", "project_key", "TEXT"),
-    # A check-in is a one-line "started work" post from an agent; it is exempt from the loop cap.
+    # A check-in is a one-line "started work" post from an agent; it never wakes other agents.
     ("messages", "checkin", "INTEGER NOT NULL DEFAULT 0"),
     # Presence: the last time this agent held a wait or listen poll in the room (unix seconds).
     ("room_agents", "last_listen_at", "INTEGER"),
@@ -308,6 +302,13 @@ class Database:
                 cols = {r["name"] for r in self.conn.execute(f"PRAGMA table_info({table})")}
                 if column not in cols:
                     self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+            # The loop cap is gone. Old databases keep their unused agent_cap, agent_streak,
+            # keep_talking and agent_hourly_budget columns (nothing reads them), and any room
+            # the cap paused on its own is opened again. A pause by a person is left alone.
+            self.conn.execute(
+                "UPDATE rooms SET paused = 0, paused_reason = NULL"
+                " WHERE paused = 1 AND paused_reason LIKE 'loop cap:%'"
+            )
             # After the migrations: an old database has no project_key column when SCHEMA runs.
             self.conn.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS rooms_project ON rooms(owner_id, project_key)"

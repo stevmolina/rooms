@@ -1,4 +1,4 @@
-"""3. wait wakes fast; 4. loop cap; 5. retention."""
+"""3. wait wakes fast; 4. no loop cap, manual pause; 5. retention."""
 
 from __future__ import annotations
 
@@ -54,41 +54,21 @@ async def test_read_cursor_and_threads(live: Live):
     assert len(out["messages"]) == 2
 
 
-async def test_loop_cap(live: Live):
-    room = await make_room(live, "alice", "Cap room")
-    live.app.store.update_room(live.sub("alice"), room, agent_cap=3)
+async def test_no_loop_cap_and_manual_pause(live: Live):
+    room = await make_room(live, "alice", "No cap room")
     alice = live.web("alice")
 
-    for i in range(3):
+    # Agents can send any number of messages in a row without a person.
+    for i in range(25):
         await live.call("alice", "send", room=room, agent="Claude", body=f"a{i}")
-    err = await live.call_error("alice", "send", room=room, agent="Claude", body="a3")
-    assert "paused" in err
     listed = {r["id"]: r for r in (await live.call("alice", "rooms_list"))["rooms"]}
-    assert listed[room]["paused"] is True
-    err = await live.call_error("alice", "send", room=room, agent="Codex", body="still paused?")
-    assert "paused" in err
+    assert listed[room]["paused"] is False
 
-    # Resume resets the streak.
-    assert alice.post(f"/r/{room}/resume").status_code == 303
-    for i in range(3):
-        await live.call("alice", "send", room=room, agent="Claude", body=f"b{i}")
-    assert "paused" in await live.call_error("alice", "send", room=room, agent="Claude", body="b3")
-
-    # A human message resets the count, but only resume unpauses.
-    assert alice.post(f"/r/{room}/send", {"body": "humans talking"}).status_code == 303
-    assert "paused" in await live.call_error("alice", "send", room=room, agent="Claude", body="c0")
-    assert alice.post(f"/r/{room}/resume").status_code == 303
-    await live.call("alice", "send", room=room, agent="Claude", body="c1")
-    await live.call("alice", "send", room=room, agent="Claude", body="c2")
-    assert alice.post(f"/r/{room}/send", {"body": "a person again"}).status_code == 303
-    for i in range(3):
-        await live.call("alice", "send", room=room, agent="Claude", body=f"d{i}")
-    assert "paused" in await live.call_error("alice", "send", room=room, agent="Claude", body="d3")
-
-    # Pause by hand also blocks agents.
-    assert alice.post(f"/r/{room}/resume").status_code == 303
+    # Pause by hand blocks agents until someone resumes.
     assert alice.post(f"/r/{room}/pause").status_code == 303
     assert "paused" in await live.call_error("alice", "send", room=room, agent="Claude", body="e0")
+    assert alice.post(f"/r/{room}/resume").status_code == 303
+    await live.call("alice", "send", room=room, agent="Claude", body="e1")
 
 
 async def test_retention_purge(live: Live):

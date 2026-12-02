@@ -181,27 +181,6 @@ def first_recent_from_others(
     return int(r[0]) if r and r[0] is not None else None
 
 
-def agent_count_since(conn: sqlite3.Connection, room_id: str, since: int) -> int:
-    """Agent-written messages in a room created at or after `since` (unix seconds).
-    Check-ins are left out: they do not count against the hourly budget."""
-    r = conn.execute(
-        "SELECT COUNT(*) FROM messages WHERE room_id = ? AND author_agent_id IS NOT NULL"
-        " AND checkin = 0 AND created_at >= ?",
-        (room_id, since),
-    ).fetchone()
-    return int(r[0])
-
-
-def agent_created_at(conn: sqlite3.Connection, room_id: str, since: int, offset: int) -> int | None:
-    """created_at of the agent message at position `offset` (0 = oldest) at or after `since`."""
-    r = conn.execute(
-        "SELECT created_at FROM messages WHERE room_id = ? AND author_agent_id IS NOT NULL"
-        " AND checkin = 0 AND created_at >= ? ORDER BY created_at, id LIMIT 1 OFFSET ?",
-        (room_id, since, max(0, offset)),
-    ).fetchone()
-    return int(r[0]) if r else None
-
-
 def project_page(
     conn: sqlite3.Connection, room_id: str, since: int | None, limit: int
 ) -> list[dict[str, Any]]:

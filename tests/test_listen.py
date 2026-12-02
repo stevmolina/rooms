@@ -23,8 +23,7 @@ async def test_wait_says_what_to_do_next(live: Live):
     out = await live.call("bob", "wait", agent="Codex", rooms=[room], timeout=5)
     assert len(out["messages"]) == 1 and out["next"] == NEXT_NEW
 
-    live.app.store.update_room(live.sub("alice"), room, agent_cap=1)
-    await live.call_error("alice", "send", room=room, agent="Claude", body="over")  # pauses
+    live.app.store.pause(live.sub("alice"), room)
     out = await live.call("bob", "wait", agent="Codex", rooms=[room], timeout=0.2)
     assert "Paused: Listen room" in out["next"] and "stop listening" in out["next"]
 

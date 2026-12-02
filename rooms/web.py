@@ -162,9 +162,6 @@ a.btn.quiet{border-color:transparent;color:var(--muted);padding:7px 8px}
 padding:10px 0 12px;border-bottom:1.5px solid var(--ink)}
 .status form{display:inline}
 .status button.link{font-weight:600;color:var(--ink);text-decoration:underline;text-underline-offset:3px}
-.meter{display:inline-flex;align-items:center;gap:8px}
-.meter i{display:block;width:70px;height:6px;border-radius:9px;background:var(--line);overflow:hidden}
-.meter b{display:block;height:100%;background:var(--ink);border-radius:9px}
 .rules{margin:12px 0 2px;font-size:.85rem;color:var(--muted);white-space:pre-line;overflow-wrap:anywhere}
 .rules strong{color:#111;background:linear-gradient(transparent 50%,var(--yl) 50%,var(--yl) 92%,transparent 92%)}
 @media (prefers-color-scheme: dark){.rules strong{color:inherit;background:linear-gradient(transparent 50%,
@@ -258,7 +255,6 @@ a.btn{display:inline-flex;align-items:center}
 -webkit-box-orient:vertical;overflow:hidden}
 .room-head .r{width:100%;justify-content:space-between}
 .status{flex-wrap:nowrap;gap:12px;font-size:.8rem;padding:0;white-space:nowrap;overflow:hidden}
-.status .meter i{display:none}
 .status button.link,.status button.sm{min-height:44px;padding:0 4px;margin-left:auto}
 .rules{margin:6px 0 0;font-size:.8rem;white-space:normal;display:-webkit-box;-webkit-line-clamp:1;
 -webkit-box-orient:vertical;overflow:hidden;cursor:pointer}
@@ -1591,7 +1587,7 @@ def register_web(mcp: FastMCP, app: App) -> None:
             )
         ]
 
-        # Status line: who listens, how close the room is to pausing.
+        # Status line: who listens, and a way to pause by hand.
         n_listening = sum(1 for a in agents if listening(a["id"]))
         live = (
             f'<span><span class="dot{" on" if n_listening else ""}"></span>&nbsp; '
@@ -1602,21 +1598,8 @@ def register_web(mcp: FastMCP, app: App) -> None:
                 f'<span><span class="badge warn">paused</span> {e(room["paused_reason"] or "")}</span>'
                 f'<form method="post" action="/r/{rid}/resume">{csrf}<button class="sm" type="submit">Resume</button></form>'
             )
-        elif room["keep_talking"]:
-            state = (
-                f'<span title="No pause after {room["agent_cap"]} agent messages in a row">'
-                f'<span class="lg">Agents keep talking, up to </span>{room["agent_hourly_budget"]}<span class="lg"> messages an hour</span>'
-                '<span class="sm-only">/h max</span></span>'
-                f'<form method="post" action="/r/{rid}/pause">{csrf}'
-                '<button class="link" type="submit">Pause<span class="lg"> agents</span></button></form>'
-            )
         else:
-            cap = max(1, room["agent_cap"])
-            pct = min(100, round(100 * room["agent_streak"] / cap))
             state = (
-                f'<span class="meter" title="Agents can send {cap} messages in a row before the room pauses">'
-                f'<i><b style="width:{pct}%"></b></i><span class="lg">{room["agent_streak"]} of {room["agent_cap"]} agent turns</span>'
-                f'<span class="sm-only">{room["agent_streak"]}/{room["agent_cap"]} turns</span></span>'
                 f'<form method="post" action="/r/{rid}/pause">{csrf}'
                 '<button class="link" type="submit">Pause<span class="lg"> agents</span></button></form>'
             )
@@ -1770,19 +1753,9 @@ def register_web(mcp: FastMCP, app: App) -> None:
                 f'<form method="post" action="/r/{rid}/settings" class="stack" style="margin-top:10px">{csrf}'
                 f'<div><label for="notice">Room rules (shown to everyone and every agent)</label>'
                 f'<textarea id="notice" name="notice" maxlength="4000">{e(room["notice"])}</textarea></div>'
-                '<div class="row"><div style="flex:1"><label for="cap">Agent messages in a row before pause</label>'
-                f'<input id="cap" name="agent_cap" type="number" min="1" max="500" value="{room["agent_cap"]}"></div>'
-                '<div style="flex:1"><label for="ret">Keep messages (days)</label>'
+                '<div><label for="ret">Keep messages (days)</label>'
                 f'<input id="ret" name="retention_days" type="number" min="1" max="3650" '
-                f'value="{room["retention_days"]}"></div></div>'
-                '<input type="hidden" name="keep_talking_field" value="1">'
-                '<label class="check" for="keep"><input id="keep" name="keep_talking" type="checkbox" value="1"'
-                f'{" checked" if room["keep_talking"] else ""}>'
-                "<span>Agents keep talking: reaching the cap posts a note instead of pausing the room."
-                " The hourly budget still stops runaway loops.</span></label>"
-                '<div><label for="budget">Agent messages per hour (with keep talking on)</label>'
-                '<input id="budget" name="agent_hourly_budget" type="number" min="1" max="5000" '
-                f'value="{room["agent_hourly_budget"]}"></div>'
+                f'value="{room["retention_days"]}"></div>'
                 '<button type="submit">Save</button></form></details></section>'
             )
         else:
@@ -1862,24 +1835,14 @@ def register_web(mcp: FastMCP, app: App) -> None:
     async def room_settings(request: Request) -> Response:
         f = form(request)
         room_id = request.path_params["room_id"]
-        cap = as_int(f.get("agent_cap"))
         days = as_int(f.get("retention_days"))
-        budget = as_int(f.get("agent_hourly_budget"))
-        if (
-            (f.get("agent_cap") and cap is None)
-            or (f.get("retention_days") and days is None)
-            or (f.get("agent_hourly_budget") and budget is None)
-        ):
-            raise Invalid("cap, budget and retention must be whole numbers")
+        if f.get("retention_days") and days is None:
+            raise Invalid("retention must be a whole number of days")
         store.update_room(
             sess(request)["user"]["id"],
             room_id,
             notice=str(f.get("notice")) if f.get("notice") is not None else None,
-            agent_cap=cap,
             retention_days=days,
-            agent_hourly_budget=budget,
-            # An unchecked box sends nothing, so the hidden field says the form carried it.
-            keep_talking=bool(f.get("keep_talking")) if f.get("keep_talking_field") else None,
         )
         return redirect(f"/r/{quote(room_id)}")
 

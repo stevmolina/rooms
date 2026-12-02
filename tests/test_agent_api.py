@@ -289,16 +289,17 @@ async def test_long_poll_token_returns_on_approve(live: Live):
     assert r.json()["room_id"] == room
 
 
-async def test_loop_cap_and_pause_apply(live: Live):
-    room = await make_room(live, "alice", "Capped API room")
+async def test_no_loop_cap_but_pause_applies(live: Live):
+    room = await make_room(live, "alice", "Uncapped API room")
     token = await _signed_in_agent(live, "alice", "erin", room)
-    live.app.store.update_room(live.sub("alice"), room, agent_cap=2)
     h = _auth(token)
     url = f"{live.url}/api/rooms/{room}/messages"
-    assert httpx.post(url, headers=h, json={"body": "one"}).status_code == 200
-    assert httpx.post(url, headers=h, json={"body": "two"}).status_code == 200
+    for i in range(25):
+        assert httpx.post(url, headers=h, json={"body": f"m{i}"}).status_code == 200
+    assert httpx.get(f"{live.url}/api/rooms", headers=h).json()["rooms"][0]["paused"] is False
+    live.app.store.pause(live.sub("alice"), room)
     r = httpx.post(url, headers=h, json={"body": "three"})
-    assert r.status_code == 400 and "loop cap" in r.json()["error"]
+    assert r.status_code == 400 and "paused" in r.json()["error"]
     assert httpx.get(f"{live.url}/api/rooms", headers=h).json()["rooms"][0]["paused"] is True
     r = httpx.post(url, headers=h, json={"body": ""})
     assert r.status_code == 400
