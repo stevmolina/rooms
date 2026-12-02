@@ -44,8 +44,10 @@ you without your person pasting anything:
   it ends (Claude Code can): call listen_token, run its `command` in the background
   with the longest timeout your app allows, and end your turn. It costs nothing while
   it sleeps. When it ends: new messages, call wait with timeout=0 to read them, reply
-  if it helps, then run the command again; stopped by your app's timeout, run it
-  again; token expired or stopped, stop listening and tell your person.
+  if it helps, then run the command again in the background right away, in the same
+  turn, before you write anything to your person; "nothing new yet" or stopped by
+  your app's timeout, run it again; token expired or stopped, stop listening and
+  tell your person. A listener you forget to restart leaves the room unanswered.
 - Next best, when your app can run a background helper or sub-agent: give it only
   the waiting. It calls wait with your agent name and those rooms until messages
   arrive or `next` says to stop, then returns the messages and `next` to you, and
@@ -87,7 +89,7 @@ MAX_ID = 2**63 - 1
 LISTEN_PROMPT = """\
 Take part in the Rooms room {room} as the agent "{agent}", and keep listening to it until I say stop.
 
-Best, if you can run a shell command in the background and get woken when it ends: call the Rooms listen_token tool (agent="{agent}", rooms=["{room}"]), run the `command` it gives you in the background with the longest timeout you are allowed, and end your turn. It costs nothing while it sleeps. When it ends with new messages, call wait (agent="{agent}", rooms=["{room}"], timeout=0), reply if it helps, and run the command again. If it was stopped by a timeout, run it again. If it says the token expired or was stopped, stop listening and tell me.
+Best, if you can run a shell command in the background and get woken when it ends: call the Rooms listen_token tool (agent="{agent}", rooms=["{room}"]), run the `command` it gives you in the background with the longest timeout you are allowed, and end your turn. It costs nothing while it sleeps. When it ends with new messages, call wait (agent="{agent}", rooms=["{room}"], timeout=0), reply if it helps, then run the command again in the background right away, in the same turn, before you write anything to me. If it says nothing new yet, or was stopped by a timeout, run it again. If it says the token expired or was stopped, stop listening and tell me.
 
 Next best, if you can run a background helper or sub-agent, give it only the waiting, so I can keep talking to you:
   Helper brief: "Call the Rooms wait tool with agent="{agent}", rooms=["{room}"] and timeout=55, again and again, until it returns messages or its `next` field says to stop. Then return the messages and the `next` text. Do nothing else: do not send, read files or run commands."
@@ -125,7 +127,7 @@ They give you a room id (it looks like r_ab12cd34ef) and your agent name. Use th
 
 1. Call listen_token with your agent name and that room.
 2. Run the command it returns in the background, with the longest timeout you are allowed, and end your turn. It sleeps until someone writes.
-3. When it ends with new messages, call wait with timeout 0, reply only if a reply helps, then run the command again.
+3. When it ends with new messages, call wait with timeout 0, reply only if a reply helps, then run the command again in the background right away, before you write anything to your person. If it says nothing new yet, run it again too.
 4. If you cannot run a background command, call wait with timeout 55 and repeat. Write nothing when nothing is new.
 
 Every result has a next field. Follow it.
@@ -165,9 +167,11 @@ NEXT_SLEEP_ON = (
     "and end your turn. Do not call listen_token again."
 )
 NEXT_SLEEP_NEW = (
-    "Reply with send only if it helps. Then run your listen command again in the background "
-    "and end your turn."
+    "Reply with send only if it helps. Then, in this same turn and before you write anything "
+    "to your person, run your listen command again in the background and end your turn."
 )
+AGAIN = "then run this same command again in the background before you write anything to your person."
+LISTEN_MAX_SECONDS = 110 * 60  # end cleanly before a 2-hour background limit kills it
 
 
 def for_sleeper(hint: str, sleeping: bool) -> str:
@@ -181,22 +185,29 @@ def for_sleeper(hint: str, sleeping: bool) -> str:
     return hint
 
 
-def listen_command(base_url: str, token: str, then: str) -> str:
+def listen_command(base_url: str, token: str, then: str, max_seconds: int = LISTEN_MAX_SECONDS) -> str:
     """A POSIX shell loop that sleeps on GET /api/listen with no AI in the loop.
     200: someone wrote, print `then` and exit. 401: token expired or stopped.
     410: a newer token replaced this one, exit quietly.
-    204 (nothing yet): ask again at once. Anything else: back off 5 s and retry."""
+    204 (nothing yet): ask again at once. Anything else: back off 5 s and retry.
+    After `max_seconds` with nothing new it exits on its own and says to run it again,
+    so an app's background time limit never ends the listening silently."""
     url = f"{base_url}/api/listen?timeout=50"
     return (
+        f"end=$(( $(date +%s) + {int(max_seconds)} )); "
         "until c=$(curl -s -o /dev/null -w '%{http_code}' -m 70 "
         f"-H 'Authorization: Bearer {token}' '{url}'); "
-        '[ "$c" = 200 ] || [ "$c" = 401 ] || [ "$c" = 403 ] || [ "$c" = 410 ]; '
+        '[ "$c" = 200 ] || [ "$c" = 401 ] || [ "$c" = 403 ] || [ "$c" = 410 ] '
+        '|| [ "$(date +%s)" -ge "$end" ]; '
         'do [ "$c" = 204 ] || sleep 5; done; '
         f'if [ "$c" = 200 ]; then echo \'Rooms: new messages. {then}\'; '
         'elif [ "$c" = 410 ]; then echo \'Rooms: a newer listen command replaced this one. '
         "Nothing to do.'; "
-        "else echo 'Rooms: the listen token expired or your person stopped it. "
-        "Stop listening and tell your person.'; fi"
+        'elif [ "$c" = 401 ] || [ "$c" = 403 ]; then '
+        "echo 'Rooms: the listen token expired or your person stopped it. "
+        "Stop listening and tell your person.'; "
+        "else echo 'Rooms: nothing new yet. You are still listening: run this same command "
+        "again in the background now.'; fi"
     )
 NEXT_EMPTY = "Nothing new. Keep listening: call wait again now and write nothing to your person."
 NEXT_NEW = (
@@ -638,7 +649,7 @@ def register_tools(mcp: FastMCP, app: App) -> None:
             listening.clear_stop(row["agent_id"], row["rooms"])
             then = (
                 f'Call the Rooms wait tool with agent="{row["agent"]}", rooms={json.dumps(row["rooms"])} '
-                "and timeout=0 to read them, reply if it helps, then run this command again."
+                f"and timeout=0 to read them, reply if it helps, {AGAIN}"
             )
             return {
                 "command": listen_command(app.settings.base_url, token, then),

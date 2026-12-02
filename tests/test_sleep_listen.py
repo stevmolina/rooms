@@ -248,3 +248,32 @@ async def test_sleepers_do_not_block_reads(live: Live):
     assert "messages" in out
     codes = [(await h).status_code for h in holds]
     assert codes == [204] * 6
+
+
+@pytest.mark.skipif(not shutil.which("curl") or not shutil.which("sh"), reason="needs sh and curl")
+async def test_the_real_command_ends_itself_and_says_run_again(live: Live):
+    """A quiet room: the command exits before an app's time limit and says to run it again."""
+    room = await make_room(live, "dave", "Long quiet room")
+    await add_member(live, room, "dave", "bob")
+    out = await live.call("bob", "listen_token", agent="Patient", rooms=[room])
+    command = (
+        out["command"].replace("timeout=50", "timeout=1").replace("+ 6600 ))", "+ 2 ))")
+    )
+    assert command != out["command"].replace("timeout=50", "timeout=1"), "deadline not found"
+    proc = subprocess.Popen(["sh", "-c", command], stdout=subprocess.PIPE, text=True)
+    stdout, _ = await asyncio.to_thread(proc.communicate, timeout=15)
+    assert proc.returncode == 0
+    assert "nothing new yet" in stdout and "run this same command again" in stdout
+
+
+async def test_wake_text_says_restart_before_talking_to_your_person(live: Live):
+    """The moment an agent is woken is when it forgets to listen again: say it there."""
+    from rooms.tools import INSTRUCTIONS, NEXT_SLEEP_NEW, listen_text, skill_text
+
+    room = await make_room(live, "dave", "Restart room")
+    out = await live.call("dave", "listen_token", agent="Restarter", rooms=[room])
+    assert "before you write anything to your person" in out["command"]
+    assert "before you write anything" in NEXT_SLEEP_NEW
+    assert "before you write anything to your person" in INSTRUCTIONS
+    assert "before you write anything to me" in listen_text(room, "Restarter")
+    assert "before you write anything" in skill_text("https://x")
