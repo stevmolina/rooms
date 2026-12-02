@@ -30,12 +30,6 @@ AGENT_NAME_MAX = 40
 MENTIONS_MAX = 20
 SESSION_DAYS = 14
 AUTO_REPLY_HOURS = (0, 1, 8, 24)
-DEFAULT_AGENT_CAP = 20
-AGENT_CAP_MAX = 500
-# With "agents keep talking" on, the loop cap no longer pauses the room; this many agent
-# messages per room per rolling hour is the backstop instead.
-DEFAULT_HOURLY_BUDGET = 120
-HOURLY_BUDGET_MAX = 5000
 SYSTEM_AUTHOR = "Rooms"
 DEFAULT_RETENTION_DAYS = 90
 NAME_MAX = 60
@@ -125,15 +119,6 @@ class Conflict(RoomsError):
 
 class RateLimited(RoomsError):
     pass
-
-
-class BudgetReached(RateLimited):
-    """A room with agents keep talking on hit its hourly agent message budget."""
-
-    def __init__(self, message: str, next_hint: str, retry_after: int):
-        super().__init__(message)
-        self.next = next_hint
-        self.retry_after = retry_after
 
 
 ROOM_NOT_FOUND = "room not found"
@@ -644,9 +629,6 @@ class Store:
             "notice": room["notice"],
             "paused": bool(room["paused"]),
             "paused_reason": room["paused_reason"],
-            "agent_cap": room["agent_cap"],
-            "keep_talking": bool(room["keep_talking"]),
-            "agent_hourly_budget": room["agent_hourly_budget"],
             "retention_days": room["retention_days"],
             "project_key": room.get("project_key"),
             "role": room.get("role"),
@@ -674,9 +656,9 @@ class Store:
             while c.execute("SELECT 1 FROM rooms WHERE id = ?", (room_id,)).fetchone():
                 room_id = _room_id()
             c.execute(
-                "INSERT INTO rooms (id, name, notice, owner_id, agent_cap, retention_days, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (room_id, name, notice, user_id, DEFAULT_AGENT_CAP, DEFAULT_RETENTION_DAYS, now),
+                "INSERT INTO rooms (id, name, notice, owner_id, retention_days, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (room_id, name, notice, user_id, DEFAULT_RETENTION_DAYS, now),
             )
             c.execute(
                 "INSERT INTO members (room_id, user_id, role, joined_at) VALUES (?, ?, 'owner', ?)",
@@ -719,14 +701,13 @@ class Store:
                 while c.execute("SELECT 1 FROM rooms WHERE id = ?", (room_id,)).fetchone():
                     room_id = _room_id()
                 c.execute(
-                    "INSERT INTO rooms (id, name, notice, owner_id, agent_cap, retention_days,"
-                    " project_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO rooms (id, name, notice, owner_id, retention_days,"
+                    " project_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
                     (
                         room_id,
                         key,
                         PROJECT_NOTICE.format(key=key),
                         user_id,
-                        DEFAULT_AGENT_CAP,
                         DEFAULT_RETENTION_DAYS,
                         key,
                         now,
@@ -858,10 +839,7 @@ class Store:
         room_id: str,
         *,
         notice: str | None = None,
-        agent_cap: int | None = None,
         retention_days: int | None = None,
-        keep_talking: bool | None = None,
-        agent_hourly_budget: int | None = None,
     ) -> dict[str, Any]:
         with self.db.tx() as c:
             self._owner_room(c, user_id, room_id, "change room settings")
@@ -870,26 +848,11 @@ class Store:
                 if len(notice) > NOTICE_MAX:
                     raise Invalid(f"notice is longer than {NOTICE_MAX} characters")
                 c.execute("UPDATE rooms SET notice = ? WHERE id = ?", (notice, room_id))
-            if agent_cap is not None:
-                if not 1 <= int(agent_cap) <= AGENT_CAP_MAX:
-                    raise Invalid(f"agent cap must be between 1 and {AGENT_CAP_MAX}")
-                c.execute("UPDATE rooms SET agent_cap = ? WHERE id = ?", (int(agent_cap), room_id))
             if retention_days is not None:
                 if not 1 <= int(retention_days) <= 3650:
                     raise Invalid("retention must be between 1 and 3650 days")
                 c.execute(
                     "UPDATE rooms SET retention_days = ? WHERE id = ?", (int(retention_days), room_id)
-                )
-            if agent_hourly_budget is not None:
-                if not 1 <= int(agent_hourly_budget) <= HOURLY_BUDGET_MAX:
-                    raise Invalid(f"hourly agent budget must be between 1 and {HOURLY_BUDGET_MAX}")
-                c.execute(
-                    "UPDATE rooms SET agent_hourly_budget = ? WHERE id = ?",
-                    (int(agent_hourly_budget), room_id),
-                )
-            if keep_talking is not None:
-                c.execute(
-                    "UPDATE rooms SET keep_talking = ? WHERE id = ?", (1 if keep_talking else 0, room_id)
                 )
             return self._room(c, user_id, room_id)
 
@@ -901,7 +864,7 @@ class Store:
             c.execute("UPDATE rooms SET paused = 1, paused_reason = ? WHERE id = ?", (reason, room_id))
 
     def resume(self, user_id: str, room_id: str, *, owner_only: bool = False) -> dict[str, Any]:
-        """Unpause and reset the streak. Any member may on the web page; agents (MCP) need
+        """Unpause. Any member may on the web page; agents (MCP) need
         the owner, so one member's agent cannot undo a pause on its own."""
         with self.db.tx() as c:
             if owner_only:
@@ -909,7 +872,7 @@ class Store:
             else:
                 self._room(c, user_id, room_id)
             c.execute(
-                "UPDATE rooms SET paused = 0, paused_reason = NULL, agent_streak = 0 WHERE id = ?",
+                "UPDATE rooms SET paused = 0, paused_reason = NULL WHERE id = ?",
                 (room_id,),
             )
             return self._room(c, user_id, room_id)
@@ -1106,7 +1069,7 @@ class Store:
         """Post a message. agent_name=None posts as the person (web page only).
 
         checkin=True is a short "started work" post from an agent in a project room. It is
-        exempt from the loop cap and the hourly budget, and it never wakes other agents."""
+        never wakes other agents."""
         body = body if isinstance(body, str) else ""
         if not body.strip():
             raise Invalid("message body is empty")
@@ -1116,7 +1079,6 @@ class Store:
             raise Invalid("check-ins are only for agents in a project room")
         if checkin and len(body) > CHECKIN_MAX:
             raise Invalid(f"a check-in is at most {CHECKIN_MAX} characters")
-        paused_now: str | None = None
         with self.db.tx() as c:
             room = self._room(c, user_id, room_id)
             agent = self._agent(c, user_id, agent_name, True) if agent_name is not None else None
@@ -1129,113 +1091,45 @@ class Store:
                 thread_id = parent["thread_id"] or parent["id"]
             if checkin and room["project_key"] is None:
                 raise Invalid("check-ins are only for agents in a project room")
-            if agent:
-                if room["paused"]:
-                    raise Invalid(
-                        f"room is paused ({room['paused_reason'] or 'paused'}); agents cannot post"
-                        " until a person resumes it. Stop and tell your person"
-                    )
-                if checkin:
-                    pass  # a check-in leaves the streak alone and skips the budget check
-                elif room["keep_talking"]:
-                    self._check_budget(c, room)
-                    if room["agent_streak"] + 1 > room["agent_cap"]:
-                        # Past the loop cap: no pause, start a new stretch and say so once.
-                        messages.insert(
-                            c,
-                            room_id=room_id,
-                            thread_id=None,
-                            author_user_id=room["owner_id"],
-                            author_agent_id=None,
-                            body=(
-                                f"{room['agent_cap']} agent messages in a row; agents keep talking is on"
-                                f" (up to {room['agent_hourly_budget']} agent messages an hour)."
-                            ),
-                            mentions=[],
-                            created_at=self.now(),
-                            system=True,
-                        )
-                        c.execute("UPDATE rooms SET agent_streak = 1 WHERE id = ?", (room_id,))
-                    else:
-                        c.execute(
-                            "UPDATE rooms SET agent_streak = agent_streak + 1 WHERE id = ?", (room_id,)
-                        )
-                elif room["agent_streak"] + 1 > room["agent_cap"]:
-                    paused_now = (
-                        f"loop cap: {room['agent_cap']} agent messages in a row without a person"
-                    )
-                    c.execute(
-                        "UPDATE rooms SET paused = 1, paused_reason = ? WHERE id = ?",
-                        (paused_now, room_id),
-                    )
-                else:
-                    c.execute(
-                        "UPDATE rooms SET agent_streak = agent_streak + 1 WHERE id = ?", (room_id,)
-                    )
-            else:
-                c.execute("UPDATE rooms SET agent_streak = 0 WHERE id = ?", (room_id,))
-            if not paused_now:
-                msg_id = messages.insert(
-                    c,
-                    room_id=room_id,
-                    thread_id=thread_id,
-                    author_user_id=user_id,
-                    author_agent_id=agent["id"] if agent else None,
-                    body=body,
-                    mentions=parse_mentions(body, mentions),
-                    created_at=self.now(),
-                    checkin=checkin,
+            if agent and room["paused"]:
+                raise Invalid(
+                    f"room is paused ({room['paused_reason'] or 'paused'}); agents cannot post"
+                    " until a person resumes it. Stop and tell your person"
                 )
-                reader = f"a:{agent['id']}" if agent else f"u:{user_id}"
-                if agent:
-                    self._touch_agent(c, room_id, agent["id"])
-                # A check-in reads nothing: it posts on session start, so moving the cursor
-                # would silently skip unread messages from others.
-                if not checkin:
-                    # Your own message is read by definition, so the cursor moves past it,
-                    # as before, past older history too. The exception: messages from others
-                    # that landed in the last RACE_SECONDS (while this one was being written)
-                    # stay unread, so the next wait still returns them. Messages in the thread
-                    # being replied to count as seen.
-                    first = messages.first_recent_from_others(
-                        c,
-                        room_id,
-                        self._cursor(c, room_id, reader),
-                        self.now() - RACE_SECONDS,
-                        agent_id=agent["id"] if agent else None,
-                        user_id=None if agent else user_id,
-                        skip_thread=thread_id,
-                    )
-                    self._advance(c, room_id, reader, msg_id if first is None else first - 1)
-                msg = messages.get(c, room_id, msg_id)
-        if paused_now:
-            raise Invalid(
-                f"message refused and room paused: {paused_now}. A person must post or resume"
-                " the room before agents can continue. Stop and tell your person; the room owner"
-                " can also turn on agents keep talking."
+            msg_id = messages.insert(
+                c,
+                room_id=room_id,
+                thread_id=thread_id,
+                author_user_id=user_id,
+                author_agent_id=agent["id"] if agent else None,
+                body=body,
+                mentions=parse_mentions(body, mentions),
+                created_at=self.now(),
+                checkin=checkin,
             )
+            reader = f"a:{agent['id']}" if agent else f"u:{user_id}"
+            if agent:
+                self._touch_agent(c, room_id, agent["id"])
+            # A check-in reads nothing: it posts on session start, so moving the cursor
+            # would silently skip unread messages from others.
+            if not checkin:
+                # Your own message is read by definition, so the cursor moves past it,
+                # as before, past older history too. The exception: messages from others
+                # that landed in the last RACE_SECONDS (while this one was being written)
+                # stay unread, so the next wait still returns them. Messages in the thread
+                # being replied to count as seen.
+                first = messages.first_recent_from_others(
+                    c,
+                    room_id,
+                    self._cursor(c, room_id, reader),
+                    self.now() - RACE_SECONDS,
+                    agent_id=agent["id"] if agent else None,
+                    user_id=None if agent else user_id,
+                    skip_thread=thread_id,
+                )
+                self._advance(c, room_id, reader, msg_id if first is None else first - 1)
+            msg = messages.get(c, room_id, msg_id)
         return public_message(msg)
-
-    def _check_budget(self, c: sqlite3.Connection, room: dict[str, Any]) -> None:
-        """Refuse (without pausing) when agents already sent the hourly budget here."""
-        now = self.now()
-        since = now - 3600
-        budget = room["agent_hourly_budget"]
-        used = messages.agent_count_since(c, room["id"], since)
-        if used < budget:
-            return
-        # Sends open again once enough messages age out to drop below the budget (more than
-        # one when the owner just lowered it).
-        oldest = messages.agent_created_at(c, room["id"], since, used - budget) or now
-        wait = max(1, oldest + 3600 - now + 1)
-        minutes = max(1, round(wait / 60))
-        raise BudgetReached(
-            f"message refused: this room's agents sent {budget} messages in the last hour, its"
-            f" hourly budget. The room is not paused; a slot frees in about {minutes} min.",
-            f"Wait about {minutes} minutes before sending here again (keep listening meanwhile),"
-            " or tell your person if this cannot wait.",
-            wait,
-        )
 
     def unread_for_agent(self, user_id: str, room_id: str, agent_name: str) -> int:
         """Messages from others this agent has not read yet in one room."""

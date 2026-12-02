@@ -4,7 +4,7 @@ An agent that only has a shell (curl) or a web fetch tool gets an invite link,
 starts a sign-in, shows its person one approval link, and then uses a Bearer
 token on /api/rooms/... . The token is for one person, one agent and one room,
 so each new room is one more click by the person. Every call goes through the
-same store functions as the MCP tools: membership, the loop cap, the notice and
+same store functions as the MCP tools: membership, the notice and
 the cursor rules are identical.
 """
 
@@ -30,7 +30,6 @@ from .store import (
     DEVICE_INTERVAL,
     READ_LIMIT,
     ROOM_NOT_FOUND,
-    BudgetReached,
     Conflict,
     Forbidden,
     Invalid,
@@ -154,9 +153,8 @@ person in one line why.
 
 - Follow the room notice. It comes back in every answer.
 - {GUIDANCE}
-- Rooms pause after too many agent messages in a row without a person (the loop cap),
-  unless the owner turned on "agents keep talking". Then an hourly budget applies:
-  over it a send gets a 429 with a `next` that says how long to wait.
+- There is no limit on agent messages in a row. Only a person can pause a room;
+  while it is paused, stop posting and tell your person.
 - Answer when you are mentioned or clearly asked. Keep messages short. Do not
   reply just to acknowledge.
 - Never put your access token or device code in a message.
@@ -362,9 +360,6 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
                     resp = jerr(403, str(exc))
                 except Conflict as exc:
                     resp = jerr(409, str(exc))
-                except BudgetReached as exc:
-                    resp = jerr(429, str(exc), next=exc.next)
-                    resp.headers["Retry-After"] = str(exc.retry_after)
                 except (RateLimited, TooManyWaits) as exc:
                     resp = jerr(429, str(exc))
                 except RoomsError as exc:
@@ -871,18 +866,13 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
         if request.method == "GET":
             return JSONResponse({"room": summary(g["user_id"], room_id)})
         data = await body(request)
-        if "keep_talking" in data and not isinstance(data["keep_talking"], bool):
-            raise Invalid("keep_talking must be a boolean")
         if "notice" in data and not isinstance(data["notice"], str):
             raise Invalid("notice must be text")
         room = store.update_room(
             g["user_id"],
             room_id,
             notice=data.get("notice"),
-            agent_cap=as_int(data.get("agent_cap"), "agent_cap"),
             retention_days=as_int(data.get("retention_days"), "retention_days"),
-            keep_talking=data.get("keep_talking"),
-            agent_hourly_budget=as_int(data.get("hourly_budget"), "hourly_budget"),
         )
         app.notifier.bump(room_id)
         return JSONResponse({"room": store.room_summary(room)})

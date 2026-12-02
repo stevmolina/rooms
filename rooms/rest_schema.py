@@ -26,9 +26,7 @@ FIELDS = {
     },
     "room_settings": {
         "notice": "string",
-        "agent_cap": "integer",
-        "keep_talking": "boolean",
-        "hourly_budget": "integer",
+        "retention_days": "integer",
     },
     "task_create": {"title": "string"},
     "task_action": {"minutes": "integer", "reason": "string"},
@@ -118,7 +116,7 @@ def document(routes: dict[str, Any], base_url: str) -> dict[str, Any]:
                             (403, "Owner or user token required"),
                             (404, "Not found or not a member"),
                             (409, "Conflict"),
-                            (429, "Rate limit or room budget"),
+                            (429, "Rate limit"),
                         ]
                     },
                 },

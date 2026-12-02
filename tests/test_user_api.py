@@ -32,11 +32,10 @@ async def test_room_lifecycle(live: Live):
         assert b.post("/join", json={"invite": inv}).status_code == 200
         members = b.get(root + "/members").json()["members"]
         assert {m["id"] for m in members} == {live.sub("carol"), live.sub("dave")}
-        assert b.post(root + "/settings", json={"agent_cap": 5}).status_code == 403
-        assert (
-            a.post(root + "/settings", json={"agent_cap": 5, "keep_talking": True}).status_code == 200
-        )
-        assert a.get(root + "/settings").json()["room"]["agent_cap"] == 5
+        assert b.post(root + "/settings", json={"retention_days": 5}).status_code == 403
+        assert a.post(root + "/settings", json={"retention_days": 5}).status_code == 200
+        assert a.get(root + "/settings").json()["room"]["retention_days"] == 5
+        assert "agent_cap" not in a.get(root + "/settings").json()["room"]
         assert b.post(root + "/resume").status_code == 403
         assert a.post(root + "/resume").status_code == 200
 
@@ -89,14 +88,13 @@ async def test_channel_bridge_agent_param_and_wait_since(live: Live):
     room = await make_room(live, "carol", "Bridge room")
     await add_member(live, room, "carol", "dave")
     with api(live, "carol") as a, api(live, "dave") as b:
-        assert a.post(f"/rooms/{room}/settings", json={"agent_cap": 2}).status_code == 200
         # Person post does not count as agent
         p1 = a.post(f"/rooms/{room}/messages", json={"body": "hello from person"})
         assert p1.status_code == 200
         assert p1.json()["message"]["kind"] == "human"
         since = p1.json()["id"]
 
-        # Agent posts via ?agent= count toward loop cap
+        # Agent posts via ?agent= from several people never pause the room
         a1 = a.post(f"/rooms/{room}/messages?agent=HelperBot", json={"body": "agent 1"})
         assert a1.status_code == 200
         assert a1.json()["message"]["kind"] == "agent"
@@ -104,8 +102,8 @@ async def test_channel_bridge_agent_param_and_wait_since(live: Live):
         assert a2.status_code == 200
         assert a2.json()["room"]["paused"] is False
         a3 = a.post(f"/rooms/{room}/messages?agent=HelperBot", json={"body": "agent 3"})
-        assert a3.status_code == 400
-        assert a.get(f"/rooms/{room}").json()["room"]["paused"] is True
+        assert a3.status_code == 200
+        assert a.get(f"/rooms/{room}").json()["room"]["paused"] is False
 
         # Wait with ?since= returns messages strictly after since immediately
         waited = b.get(f"/rooms/{room}/wait", params={"since": since, "timeout": 1})
