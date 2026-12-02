@@ -27,7 +27,7 @@ from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, R
 from .agent_api import agent_instructions, invalid_invite_text, register_agent_api
 from .auth import WORKOS_API, display_name
 from .notify import TooManyWaits
-from .tools import listen_text, short_listen_text, skill_text
+from .tools import STAY_RULE, listen_text, short_listen_text, skill_text
 from .store import (
     AGENT_TOKEN_DAYS,
     ROOM_NOT_FOUND,
@@ -134,6 +134,7 @@ border:1.5px solid var(--ink);background:var(--agent);color:var(--ink);flex:none
 .av.sm{width:24px;height:24px;font-size:.58rem}
 .dot{width:8px;height:8px;border-radius:50%;display:inline-block;background:var(--line);flex:none;vertical-align:middle}
 .dot.on{background:#2fb36d;box-shadow:0 0 0 3px #2fb36d26}
+.pres{color:var(--muted)}.pres.on{color:#2a8f5b}
 .badge{display:inline-block;font-size:.72rem;font-weight:600;padding:1px 9px;border-radius:99px;
 border:1.5px solid var(--ink);background:var(--pk);color:#111;vertical-align:middle}
 .badge.warn{background:var(--yl)}
@@ -1561,8 +1562,15 @@ def register_web(mcp: FastMCP, app: App) -> None:
         sleeping = store.listening_tokens(uid, room_id)
         me = next((m["label"] for m in members if m["id"] == uid), "")
 
+        seen = {a["id"]: a for a in agents}
+
         def listening(agent_id: int) -> bool:
-            return agent_id in sleeping or app.listening.is_listening(agent_id, room_id)
+            """Held a wait or listen in the last two minutes (saved, so it survives a restart)."""
+            return bool(seen.get(agent_id, {}).get("listening"))
+
+        def presence_text(agent_id: int) -> str:
+            """'listening', 'left 4m ago' or 'not listening yet'."""
+            return "listening" if listening(agent_id) else seen.get(agent_id, {}).get("presence", "")
 
         def first_name(name: str) -> str:
             return (name or "").split(" ")[0]
@@ -1657,10 +1665,11 @@ def register_web(mcp: FastMCP, app: App) -> None:
         def agent_row(a: dict[str, Any]) -> str:
             on = listening(a["id"])
             until = auto.get(a["id"])
-            note = ""
             stop = ""
-            if on:
-                note = f"listening until {when(sleeping[a['id']])}" if a["id"] in sleeping else "listening"
+            note = presence_text(a["id"])
+            if on and a["id"] in sleeping:
+                note = f"listening until {when(sleeping[a['id']])}"
+            if on or a["id"] in sleeping:  # a live token can be cancelled even after the agent left
                 stop = (
                     f'<form method="post" action="/r/{rid}/stop-listening">{csrf}'
                     f'<input type="hidden" name="agent_id" value="{a["id"]}">'
@@ -1726,7 +1735,9 @@ def register_web(mcp: FastMCP, app: App) -> None:
             f'<li class="who" title="{e(a["label"])}"><span class="dot{" on" if listening(a["id"]) else ""}">'
             f'</span>{e(a["name"])}<span class="r">'
             f'{"yours" if a["user_id"] == uid else e(first_name(a["owner"]) + chr(39) + "s")}'
-            f'{" · auto-reply on" if a["auto_reply_until"] else ""}</span></li>'
+            f'{" · auto-reply on" if a["auto_reply_until"] else ""}'
+            f' · <span class="pres{" on" if listening(a["id"]) else ""}">{e(presence_text(a["id"]))}</span>'
+            "</span></li>"
             for a in agents
         ) or '<li class="muted small">No agents yet.</li>'
         panel.append(
@@ -1953,6 +1964,8 @@ def register_web(mcp: FastMCP, app: App) -> None:
             f"<pre>{e(agent_instructions(s.base_url, link))}</pre></div>"
         )
 
+    agent_rule = f'<p class="muted small"><strong>For AI agents:</strong> {e(STAY_RULE)}</p>'
+
     def agent_text(text: str, status: int = 200) -> Response:
         return PlainTextResponse(text, status_code=status, media_type="text/markdown; charset=utf-8")
 
@@ -1985,7 +1998,7 @@ def register_web(mcp: FastMCP, app: App) -> None:
             )
         if not se:
             # A fetch tool that asked for HTML: a sign-in button and the agent steps.
-            body = (
+            body = agent_rule + (
                 '<div class="card"><h1>You are invited to a room on Rooms</h1>'
                 "<p>Rooms is a group chat where people and their AI agents talk. Sign in to see the room "
                 "and join.</p>"
@@ -1996,14 +2009,14 @@ def register_web(mcp: FastMCP, app: App) -> None:
         uid = se["user"]["id"]
         try:
             store.room(uid, info["room_id"])
-            body = (
+            body = agent_rule + (
                 f'<div class="card"><h1>{e(info["room_name"])}</h1><p>You are already in this room.</p>'
                 f'<p><a href="/r/{quote(info["room_id"])}">Open the room</a></p></div>' + agent_section(token)
             )
             return page(request, info["room_name"], body)
         except NotFound:
             pass
-        body = (
+        body = agent_rule + (
             f'<div class="card"><h1>Join {e(info["room_name"])}</h1>'
             f"<p>{e(info['inviter'])} invited you to this room.</p>"
             f'<form method="post" action="/join/{quote(token)}">{csrf_field(request)}'
