@@ -795,16 +795,24 @@ class Store:
             return [dict(r, label=person_label(r["name"], r["id"])) for r in rows]
 
     def touch_listen(self, agent_id: int, room_ids: list[str], at: int | None = None) -> None:
-        """Presence: this agent just held (or finished holding) a wait or listen in these rooms."""
+        """Presence: this agent just held (or finished holding) a wait or listen in these rooms.
+        An agent that waits in exactly one room joins that room's agent list (a person's agent
+        that only listens still shows). A wait over many rooms only updates agents already
+        listed, so it never adds an agent to rooms it did not name or has since left."""
         at = self.now() if at is None else at
         with self.db.tx() as c:
             for room_id in room_ids:
-                c.execute(  # waiting counts as taking part: it adds the agent to the room's list
-                    "INSERT INTO room_agents (room_id, agent_id, auto_reply_until, last_listen_at)"
-                    " VALUES (?, ?, NULL, ?)"
-                    " ON CONFLICT(room_id, agent_id) DO UPDATE SET last_listen_at = excluded.last_listen_at",
-                    (room_id, agent_id, at),
+                cur = c.execute(
+                    "UPDATE room_agents SET last_listen_at = ? WHERE room_id = ? AND agent_id = ?",
+                    (at, room_id, agent_id),
                 )
+                if cur.rowcount == 0 and len(room_ids) == 1:
+                    c.execute(  # only while the agent's person is still a member of the room
+                        "INSERT OR IGNORE INTO room_agents (room_id, agent_id, auto_reply_until, last_listen_at)"
+                        " SELECT m.room_id, a.id, NULL, ? FROM agents a"
+                        " JOIN members m ON m.user_id = a.user_id AND m.room_id = ? WHERE a.id = ?",
+                        (at, room_id, agent_id),
+                    )
 
     def forget_listen(self, agent_id: int, room_id: str) -> None:
         """The person pressed Stop: the agent counts as gone, not as still listening."""

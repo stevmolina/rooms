@@ -306,6 +306,7 @@ class Listening:
                 self._open.pop(key, None)
             if open_ or key not in self._stop:  # a poll ending because of Stop is not presence
                 self._seen[key] = now
+            if key not in self._stop:  # after Stop, the next poll is not presence either
                 present.append(room_id)
         if present and self.on_listen:
             try:

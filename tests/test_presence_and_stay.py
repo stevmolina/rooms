@@ -149,3 +149,28 @@ async def test_stop_clears_presence(live: Live):
     assert live.web("erin").post(f"/r/{room}/stop-listening", {"agent_id": agent_id}).status_code == 303
     agent = next(a for a in live.app.store.room_agents(live.sub("erin"), room) if a["name"] == "Codex")
     assert agent["listening"] is False and agent["presence"].startswith("left ")
+
+
+async def test_a_bare_wait_does_not_add_the_agent_to_every_room(live: Live):
+    a = await make_room(live, "frank", "Bare A")
+    b = await make_room(live, "frank", "Bare B")
+    await add_member(live, a, "frank", "erin")
+    await add_member(live, b, "frank", "erin")
+    await live.call("erin", "send", room=a, agent="Sweeper", body="here")  # takes part in A only
+    await live.call("erin", "wait", agent="Sweeper", timeout=5)  # no rooms: all of them
+    rows = dict(live.sql(
+        "SELECT ra.room_id, ra.last_listen_at FROM room_agents ra JOIN agents ag ON ag.id = ra.agent_id"
+        " WHERE ag.name = 'Sweeper'"))
+    assert set(rows) & {a, b} == {a} and rows[a] is not None  # B stays unlisted
+
+
+async def test_a_wait_after_stop_is_not_presence(live: Live):
+    room = await make_room(live, "frank", "Stop then poll")
+    await add_member(live, room, "frank", "erin")
+    await live.call("erin", "wait", agent="Codex", rooms=[room], timeout=5)
+    agent_id = live.app.store.agent(live.sub("erin"), "Codex")["id"]
+    assert live.web("erin").post(f"/r/{room}/stop-listening", {"agent_id": agent_id}).status_code == 303
+    out = await live.call("erin", "wait", agent="Codex", rooms=[room], timeout=5)
+    assert out["next"] == NEXT_STOPPED
+    agent = next(a for a in live.app.store.room_agents(live.sub("erin"), room) if a["name"] == "Codex")
+    assert agent["listening"] is False
