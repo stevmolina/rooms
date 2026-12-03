@@ -55,6 +55,16 @@ class App:
         self.listening.on_listen = self.store.touch_listen
         self.listening.on_stop = self.store.forget_listen
 
+    def user_allowed(self, user_id: str) -> bool:
+        """The stored user's email is allowed by ALLOWED_EMAIL_DOMAINS (always true when unset)."""
+        if not self.settings.allowed_email_domains:
+            return True
+        user = self.store.get_user(user_id)
+        if user and self.settings.email_allowed(user["email"]):
+            return True
+        log.info("denied email domain")
+        return False
+
 
 async def _purge_loop(store: Store) -> None:
     while True:

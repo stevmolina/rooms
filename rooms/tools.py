@@ -389,6 +389,9 @@ def register_tools(mcp: FastMCP, app: App) -> None:
         email = claims.get("email")
         if not sub or not isinstance(email, str):
             raise ToolError("not signed in")
+        if not app.settings.email_allowed(email):
+            log.info("denied email domain")
+            raise ToolError("not signed in")
         return store.ensure_user(sub, email, str(claims.get("name") or ""))
 
     def notices(room_ids: set[str], user_id: str) -> dict[str, Any]:

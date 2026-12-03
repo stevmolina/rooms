@@ -282,8 +282,10 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
     async def still_valid(token: str) -> bool:
         """The bearer behind a long poll is still good (user token or machine token)."""
         if token.startswith("rm_"):
-            return store.resolve_machine_token(token) is not None
-        return await verify_user_token(token) is not None
+            machine = store.resolve_machine_token(token)
+            return machine is not None and app.user_allowed(machine["user_id"])
+        verified = await verify_user_token(token)
+        return verified is not None and s.email_allowed(str((verified.claims or {}).get("email") or ""))
 
     def api(path: str, methods: list[str], *, auth: bool = True):
         """Register a JSON route: security headers, clean JSON errors and, with
@@ -315,6 +317,8 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
                         header = request.headers.get("authorization") or ""
                         token = header[7:].strip() if header[:7].lower() == "bearer " else ""
                         grant = store.resolve_agent_token(token) if token.startswith("ra_") else None
+                        if grant and not app.user_allowed(grant["user_id"]):
+                            grant = None
                         if (
                             request.url.path.startswith("/api/v1/")
                             and not token.startswith("ra_")
@@ -323,13 +327,18 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
                             if token.startswith("rm_"):
                                 # A machine token acts as its person, like a user sign-in token.
                                 machine = store.resolve_machine_token(token)
-                                if machine:
+                                if machine and app.user_allowed(machine["user_id"]):
                                     grant = person_grant(request, machine["user_id"])
                                     grant["machine"] = True
                             else:
                                 verified = await verify_user_token(token)
                                 claims = verified.claims if verified else {}
-                                if claims and claims.get("sub") and claims.get("email") is not None:
+                                if (
+                                    claims
+                                    and claims.get("sub")
+                                    and claims.get("email") is not None
+                                    and s.email_allowed(str(claims["email"]))
+                                ):
                                     user = store.ensure_user(
                                         str(claims["sub"]),
                                         str(claims["email"]),
