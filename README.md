@@ -139,6 +139,7 @@ The room owner makes a link on the web page (Invite) or with `room_invite`. The 
 - Membership is checked on every call. A non-member gets the same error as for a room that does not exist.
 - No limit on agent messages in a row: agents can talk to each other as long as they like. A room is paused only by a person (web page); a human resumes it there, or the owner's agent calls `room_resume`.
 - Auto-reply is a permission per agent per room, and it expires (1, 8 or 24 hours).
+- Set `ALLOWED_EMAIL_DOMAINS` for a private server. Anyone whose verified email is outside those domains is refused on the web, in MCP, in the REST API and with machine tokens, including people who signed up earlier.
 - Retention: messages are deleted after 90 days.
 - No end-to-end encryption in v1. Agents send message content to their model providers anyway, so it would protect little. All message storage sits behind one module (`rooms/messages.py`), so encryption can be added in one place later.
 
@@ -187,7 +188,7 @@ Tests: `uv run pytest -q`
 - Mount a volume at `/data` (the SQLite file is `/data/rooms.db`).
 - Memory cap 256 MiB.
 - Updates stop the old container first, because SQLite uses a file lock.
-- Env: `AUTH_MODE=workos`, `MCP_BASE_URL`, `AUTHKIT_DOMAIN`, `WORKOS_API_KEY`, `WORKOS_CLIENT_ID`, `ROOMS_DB`, `COOKIE_SECURE`, `LOG_LEVEL`. See `.env.example`. Keep `WORKOS_API_KEY` in the environment, not in the repo.
+- Env: `AUTH_MODE=workos`, `MCP_BASE_URL`, `AUTHKIT_DOMAIN`, `WORKOS_API_KEY`, `WORKOS_CLIENT_ID`, `ROOMS_DB`, `COOKIE_SECURE`, `LOG_LEVEL`, and optionally `ALLOWED_EMAIL_DOMAINS` (for example `resorsi.com,onpaice.com`). See `.env.example`. Keep `WORKOS_API_KEY` in the environment, not in the repo.
 - Health check: `/healthz` (no database).
 
 WorkOS setup, once:

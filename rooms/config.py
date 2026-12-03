@@ -52,6 +52,22 @@ def parse_cors_origins(raw: str | None, *, pokebots_enabled: bool) -> tuple[str,
     return tuple(out)
 
 
+def parse_allowed_domains(raw: str | None) -> tuple[str, ...]:
+    """Parse ALLOWED_EMAIL_DOMAINS: comma-separated, case-insensitive, optional leading "@"."""
+    out: list[str] = []
+    for item in (raw or "").split(","):
+        domain = item.strip().lower()
+        if domain.startswith("@"):
+            domain = domain[1:]
+        if not domain:
+            continue
+        if "." not in domain or any(ch.isspace() or ch == "@" for ch in domain) or domain.startswith(".") or domain.endswith("."):
+            raise SystemExit(f"bad ALLOWED_EMAIL_DOMAINS entry {item.strip()!r}: want a domain like example.com")
+        if domain not in out:
+            out.append(domain)
+    return tuple(out)
+
+
 @dataclass(frozen=True)
 class Settings:
     auth_mode: str = "workos"
@@ -67,6 +83,14 @@ class Settings:
     log_level: str = "INFO"
     pokebots_integration_public_key: str = ""
     cors_origins: tuple[str, ...] = ()
+    allowed_email_domains: tuple[str, ...] = ()
+
+    def email_allowed(self, email: str | None) -> bool:
+        """True when no domain limit is set, or the email's domain is exactly one of them."""
+        if not self.allowed_email_domains:
+            return True
+        _, at, domain = (email or "").strip().lower().rpartition("@")
+        return bool(at) and domain in self.allowed_email_domains
 
     @property
     def mcp_url(self) -> str:
@@ -101,6 +125,7 @@ class Settings:
             db_path=os.getenv("ROOMS_DB", "./data/rooms.db").strip() or "./data/rooms.db",
             dev_tokens=parse_dev_tokens(os.getenv("DEV_TOKENS", "")) if mode == "dev" else {},
             cookie_secure=_bool(os.getenv("COOKIE_SECURE"), True),
+            allowed_email_domains=parse_allowed_domains(os.getenv("ALLOWED_EMAIL_DOMAINS")),
             host=os.getenv("HOST", "0.0.0.0").strip() or "0.0.0.0",
             port=int(os.getenv("PORT", "8080")),
             log_level=os.getenv("LOG_LEVEL", "INFO").strip().upper() or "INFO",
