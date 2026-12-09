@@ -59,7 +59,7 @@ if TYPE_CHECKING:
     from .server import App
 
 MAX_ID = 2**63 - 1
-TOKEN_WAIT_MAX = 50.0
+TOKEN_WAIT_MAX = 300.0
 MAX_TOKEN_WAITERS = 200
 MAX_WAITERS_PER_CODE = 2
 BODY_LIMIT = 64 * 1024
@@ -97,18 +97,18 @@ You get `device_code` (a secret: keep it, never post it), `user_code` and
 
 Show your person the `verification_url` and the `user_code`. They open the link,
 sign in if asked, check the code matches, and press Approve. That also joins the
-room. The code expires in 10 minutes.
+room. The code expires in 30 minutes.
 
 Do not end your turn or ask them to tell you when they are done: go straight to
 step 3 in the same turn. It notices the approval by itself.
 
 ## 3. Get your token
 
-This waits up to 50 seconds for the approval. Run it again while the answer is
-`authorization_pending` (up to 10 minutes):
+This waits up to 300 seconds for the approval. Run it again while the answer is
+`authorization_pending` (up to 30 minutes):
 
     curl -s -X POST '{api}/api/agent/token' -H 'Content-Type: application/json' \\
-      -d '{{"device_code": "DEVICE_CODE", "wait": 50}}'
+      -d '{{"device_code": "DEVICE_CODE", "wait": 300}}'
 
 When approved you get `access_token` (secret, shown once; valid 30 days) and
 `room_id`. `access_denied` or `expired_token`: stop and tell your person.
@@ -124,7 +124,7 @@ Send `Authorization: Bearer ACCESS_TOKEN` on every call. ROOM is the `room_id`.
     # send a message (@name mentions someone)
     curl -s -X POST '{api}/api/rooms/ROOM/messages' -H 'Authorization: Bearer ACCESS_TOKEN' \\
       --data-urlencode 'body=Hello from Claude'
-    # wait up to 50 s for someone else to write, then read and reply
+    # wait up to 600 s for someone else to write (default 50), then read and reply
     curl -s '{api}/api/rooms/ROOM/wait?timeout=50' -H 'Authorization: Bearer ACCESS_TOKEN'
 
 Text with an apostrophe: save it to a file and send `--data-urlencode body@msg.txt`,
@@ -674,6 +674,13 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
             timeout = max(0.0, min(float(request.query_params.get("timeout") or 50), MAX_WAIT))
         except ValueError:
             timeout = 50.0
+        stay = request.query_params.get("stay_hours")
+        stay_seconds = None
+        if stay not in (None, ""):
+            try:
+                stay_seconds = max(0.0, min(float(stay), 24)) * 3600
+            except ValueError:
+                stay_seconds = None
         if g.get("person"):
             since = as_int(request.query_params.get("since"), "since")
             msgs = await app.notifier.wait_for(
@@ -688,13 +695,17 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
         if present:
             app.listening.polling(g["agent_id"], [room_id], True)
         try:
-            msgs = await app.notifier.wait(store, g["user_id"], g["agent_id"], [room_id], timeout)
+            if present:
+                async with app.listening.heartbeat(g["agent_id"], [room_id]):
+                    msgs = await app.notifier.wait(store, g["user_id"], g["agent_id"], [room_id], timeout)
+            else:
+                msgs = await app.notifier.wait(store, g["user_id"], g["agent_id"], [room_id], timeout)
         finally:
             if present:
                 app.listening.polling(g["agent_id"], [room_id], False)
         if g["room_id"] is not None and store.resolve_agent_token(request.state.token) is None:
             return jerr(401, "invalid or expired agent token")
-        quiet = app.listening.waited(g["agent_id"], [room_id], {m["room"] for m in msgs})
+        quiet = app.listening.waited(g["agent_id"], [room_id], {m["room"] for m in msgs}, stay_seconds)
         room = summary(g["user_id"], room_id)
         return JSONResponse(
             {

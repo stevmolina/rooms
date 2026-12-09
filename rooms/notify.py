@@ -20,9 +20,9 @@ from typing import Any
 
 from .store import RoomsError, Store
 
-MAX_WAIT = 55.0
-MAX_WAITS_PER_USER = 5
-MAX_LISTENS_PER_USER = 10  # sleeping listen holds, counted apart from the 5 waits
+MAX_WAIT = 600.0  # the longest one hold may last; the default hold is 50 s
+MAX_WAITS_PER_USER = 10
+MAX_LISTENS_PER_USER = 20  # sleeping listen holds, counted apart from the 10 waits
 
 
 class TooManyWaits(RoomsError):

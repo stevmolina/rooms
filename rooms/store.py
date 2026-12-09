@@ -49,9 +49,10 @@ PROJECT_NOTICE = (
     " Keep messages short."
 )
 MAX_LISTEN_TOKENS = 20  # live listen tokens per person
-LISTEN_HOURS_MAX = 24
+LISTEN_HOURS_MAX = 168  # seven days
 # No-MCP agent sign-in (device flow) and its HTTP API tokens.
-DEVICE_TTL = 600  # seconds a device code / user code lives
+DEVICE_TTL = 1800  # seconds a device code / user code lives (30 minutes)
+DEVICE_COLLECT_SECONDS = 300  # after an approval, how long the agent has to collect its token
 DEVICE_INTERVAL = 5  # seconds between token polls
 MAX_PENDING_DEVICES = 500
 MAX_PENDING_PER_INVITER = 20
@@ -1724,11 +1725,11 @@ class Store:
                 raise Invalid(f"you have {MAX_AGENT_TOKENS} agent tokens already; revoke one in Settings first")
             room, joined = self._join(c, user_id, self._invite_by_id(c, d["invite_id"], allow_used=True))
             agent = self._agent(c, user_id, d["agent_name"], True)
-            # Approved at the last second: leave the agent two minutes to collect it.
+            # Approved at the last second: leave the agent five minutes to collect it.
             c.execute(
                 "UPDATE agent_devices SET status = 'approved', user_id = ?, room_id = ?, agent_id = ?,"
                 " expires_at = MAX(expires_at, ?) WHERE id = ? AND status = 'pending'",
-                (user_id, room["id"], agent["id"], self.now() + 120, d["id"]),
+                (user_id, room["id"], agent["id"], self.now() + DEVICE_COLLECT_SECONDS, d["id"]),
             )
         if joined and self.on_join:
             self.on_join(room["id"])
