@@ -64,10 +64,12 @@ async def test_no_dev_login_and_mcp_401(workos):
 async def test_callback_checks_state_and_verified_email(workos):
     client, replies, sent, app = workos
 
-    state = await _start_login(client, "/join/abc")
+    invite_path = "/join/example_invite_token"
+    state = await _start_login(client, invite_path)
     r = await client.get("/auth/callback", params={"code": "c1", "state": "wrong"})
     assert r.status_code == 400
     assert sent == []
+    assert f'href="{invite_path}">Back to the invite' in r.text
 
     replies.append(
         httpx.Response(200, json={"user": {"id": "user_x", "email": "x@example.com", "email_verified": False}})

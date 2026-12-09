@@ -113,6 +113,10 @@ class Invalid(RoomsError):
     pass
 
 
+class InvalidInvite(Invalid):
+    pass
+
+
 class Conflict(RoomsError):
     pass
 
@@ -123,8 +127,14 @@ class RateLimited(RoomsError):
 
 ROOM_NOT_FOUND = "room not found"
 INVITE_NOT_VALID = "invite not valid"
+INVITE_USED_UP = "This invite link was used up."
 DEVICE_NOT_FOUND = "this code expired or does not exist; ask your agent to start again"
 DEVICE_USED = "this code was already used"
+
+
+def invite_error_text(exc: InvalidInvite) -> str:
+    reason = "This invite link is not valid." if str(exc) == INVITE_NOT_VALID else str(exc)
+    return f"{reason} Ask the person who invited you for a new link."
 
 
 def sha256(value: str) -> str:
@@ -323,6 +333,7 @@ class Store:
         self.clock = clock
         self.limits: dict[str, tuple[int, int]] = dict(DEFAULT_LIMITS)
         self.limiter = RateLimiter(clock)
+        self.on_join: Callable[[str], None] | None = None
 
     def _rate(self, user_id: str, action: str) -> None:
         limit, window = self.limits[action]
@@ -955,22 +966,18 @@ class Store:
     def _valid_invite(self, c: sqlite3.Connection, token: str, allow_used: bool = False) -> dict[str, Any]:
         token = self.invite_token(token)
         if not token:
-            raise Invalid(INVITE_NOT_VALID)
+            raise InvalidInvite(INVITE_NOT_VALID)
         r = c.execute(
             "SELECT i.*, r.name AS room_name, u.name AS inviter FROM invites i"
             " JOIN rooms r ON r.id = i.room_id JOIN users u ON u.id = i.created_by"
             " WHERE i.token_hash = ?",
             (sha256(token),),
         ).fetchone()
-        if not r or r["revoked"] or r["expires_at"] <= self.now():
-            raise Invalid(INVITE_NOT_VALID)
-        if r["uses"] >= r["max_uses"] and not allow_used:
-            raise Invalid(INVITE_NOT_VALID)
-        return dict(r)
+        return self._check_invite(r, allow_used)
 
-    def peek_invite(self, token: str) -> dict[str, Any]:
+    def peek_invite(self, token: str, *, allow_used: bool = False) -> dict[str, Any]:
         with self.db.read() as c:
-            inv = self._valid_invite(c, token)
+            inv = self._valid_invite(c, token, allow_used=allow_used)
             return {
                 "room_id": inv["room_id"],
                 "room_name": inv["room_name"],
@@ -980,17 +987,10 @@ class Store:
     def join(self, user_id: str, token: str) -> dict[str, Any]:
         """Use an invite. Already a member: no use is spent."""
         with self.db.tx() as c:
-            return self._join(c, user_id, self._valid_invite(c, token))
-
-    def invite_alive(self, token: str) -> bool:
-        """Not expired and not revoked (uses may be spent: members can still use it
-        to connect an agent). For the agent steps on GET /join."""
-        try:
-            with self.db.read() as c:
-                self._valid_invite(c, token, allow_used=True)
-            return True
-        except Invalid:
-            return False
+            room, joined = self._join(c, user_id, self._valid_invite(c, token))
+        if joined and self.on_join:
+            self.on_join(room["id"])
+        return room
 
     def _invite_by_id(self, c: sqlite3.Connection, invite_id: int, allow_used: bool = False) -> dict[str, Any]:
         """The same validity rules as _valid_invite, for an invite we hold by id."""
@@ -1000,13 +1000,22 @@ class Store:
             " WHERE i.id = ?",
             (int(invite_id),),
         ).fetchone()
-        if not r or r["revoked"] or r["expires_at"] <= self.now():
-            raise Invalid(INVITE_NOT_VALID)
-        if r["uses"] >= r["max_uses"] and not allow_used:
-            raise Invalid(INVITE_NOT_VALID)
-        return dict(r)
+        return self._check_invite(r, allow_used)
 
-    def _join(self, c: sqlite3.Connection, user_id: str, inv: dict[str, Any]) -> dict[str, Any]:
+    def _check_invite(self, row: sqlite3.Row | None, allow_used: bool) -> dict[str, Any]:
+        if row is None:
+            raise InvalidInvite(INVITE_NOT_VALID)
+        if row["revoked"]:
+            raise InvalidInvite("This invite link was revoked.")
+        if row["expires_at"] <= self.now():
+            raise InvalidInvite("This invite link expired.")
+        if row["uses"] >= row["max_uses"] and not allow_used:
+            raise InvalidInvite(INVITE_USED_UP)
+        return dict(row)
+
+    def _join(
+        self, c: sqlite3.Connection, user_id: str, inv: dict[str, Any]
+    ) -> tuple[dict[str, Any], bool]:
         room_id = inv["room_id"]
         already = c.execute(
             "SELECT 1 FROM members WHERE room_id = ? AND user_id = ?", (room_id, user_id)
@@ -1018,10 +1027,24 @@ class Store:
                 (inv["id"],),
             )
             if not cur.rowcount:
-                raise Invalid(INVITE_NOT_VALID)
+                raise InvalidInvite(INVITE_USED_UP)
+            now = self.now()
             c.execute(
                 "INSERT INTO members (room_id, user_id, role, joined_at) VALUES (?, ?, 'member', ?)",
-                (room_id, user_id, self.now()),
+                (room_id, user_id, now),
+            )
+            name = c.execute("SELECT name FROM users WHERE id = ?", (user_id,)).fetchone()["name"]
+            messages.insert(
+                c,
+                room_id=room_id,
+                thread_id=None,
+                author_user_id=user_id,
+                author_agent_id=None,
+                body=f"{person_label(name, user_id)} joined",
+                mentions=[],
+                created_at=now,
+                system=True,
+                notify_agents=True,
             )
         # A link join closes a direct invite for this person, so the old invite
         # cannot still be accepted after they are already in the room.
@@ -1030,7 +1053,7 @@ class Store:
             " WHERE room_id = ? AND invitee_user_id = ? AND status = 'pending'",
             (self.now(), room_id, user_id),
         )
-        return self._room(c, user_id, room_id)
+        return self._room(c, user_id, room_id), not already
 
     # ---- messages ----------------------------------------------------
 
@@ -1679,7 +1702,7 @@ class Store:
                     "SELECT 1 FROM members WHERE room_id = ? AND user_id = ?", (inv["room_id"], user_id)
                 ).fetchone()
                 if not member and inv["uses"] >= inv["max_uses"]:
-                    raise Invalid(INVITE_NOT_VALID)
+                    raise InvalidInvite(INVITE_USED_UP)
                 out["room_name"] = inv["room_name"]
                 out["inviter"] = person_label(inv["inviter"], inv["created_by"])
                 out["already_member"] = bool(member)
@@ -1699,7 +1722,7 @@ class Store:
             ).fetchone()[0]
             if active >= MAX_AGENT_TOKENS:
                 raise Invalid(f"you have {MAX_AGENT_TOKENS} agent tokens already; revoke one in Settings first")
-            room = self._join(c, user_id, self._invite_by_id(c, d["invite_id"], allow_used=True))
+            room, joined = self._join(c, user_id, self._invite_by_id(c, d["invite_id"], allow_used=True))
             agent = self._agent(c, user_id, d["agent_name"], True)
             # Approved at the last second: leave the agent two minutes to collect it.
             c.execute(
@@ -1707,7 +1730,9 @@ class Store:
                 " expires_at = MAX(expires_at, ?) WHERE id = ? AND status = 'pending'",
                 (user_id, room["id"], agent["id"], self.now() + 120, d["id"]),
             )
-            return {"room": room, "agent": agent["name"]}
+        if joined and self.on_join:
+            self.on_join(room["id"])
+        return {"room": room, "agent": agent["name"]}
 
     def deny_device(self, user_id: str, user_code: str | None) -> None:
         self._rate(user_id, "device_view")

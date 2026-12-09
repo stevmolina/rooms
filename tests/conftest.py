@@ -158,5 +158,11 @@ async def make_room(live: Live, owner: str, name: str = "Test room", notice: str
 
 
 async def add_member(live: Live, room_id: str, owner: str, who: str) -> None:
-    inv = await live.call(owner, "room_invite", room=room_id)
-    await live.call(who, "room_join", invite=inv["invite"])
+    """Set up membership for tests that start with people already in a room."""
+    assert live.app.store.room(live.sub(owner), room_id)["role"] == "owner"
+    person = USERS[who][1]
+    live.app.store.ensure_user(person.sub, person.email, person.name)
+    live.sql(
+        "INSERT INTO members (room_id, user_id, role, joined_at) VALUES (?, ?, 'member', ?)",
+        (room_id, person.sub, live.app.store.now()),
+    )

@@ -11,6 +11,10 @@ import json
 import sqlite3
 from typing import Any
 
+# The system column distinguishes quiet notes from notices that wake agents.
+_SYSTEM_NOTE = 1
+_SYSTEM_NOTICE = 2
+
 _SELECT = """
 SELECT m.id, m.room_id, m.thread_id, m.author_user_id, m.author_agent_id,
        m.body, m.mentions, m.system, m.checkin, m.created_at,
@@ -54,6 +58,7 @@ def insert(
     created_at: int,
     system: bool = False,
     checkin: bool = False,
+    notify_agents: bool = False,
 ) -> int:
     cur = conn.execute(
         "INSERT INTO messages (room_id, thread_id, author_user_id, author_agent_id, body,"
@@ -65,7 +70,7 @@ def insert(
             author_agent_id,
             body,
             json.dumps(mentions),
-            1 if system else 0,
+            (_SYSTEM_NOTICE if notify_agents else _SYSTEM_NOTE) if system else 0,
             1 if checkin else 0,
             created_at,
         ),
@@ -106,13 +111,15 @@ def latest(conn: sqlite3.Connection, room_id: str, limit: int = 50) -> list[dict
 
 
 def _not_mine(agent_id: int | None, user_id: str | None) -> tuple[str, list[Any]]:
-    """SQL filter: drop messages written by this reader. Agents also skip system notes
-    (from Rooms, for people) and check-ins: neither may wake listeners or count as unread."""
+    """SQL filter: drop messages written by this reader. Agents skip quiet system
+    notes, check-ins, and notices about their own person joining."""
     if agent_id is not None:
         return (
-            " AND m.system = 0 AND m.checkin = 0"
+            " AND m.checkin = 0"
+            f" AND (m.system = 0 OR (m.system = {_SYSTEM_NOTICE}"
+            " AND m.author_user_id != (SELECT user_id FROM agents WHERE id = ?)))"
             " AND (m.author_agent_id IS NULL OR m.author_agent_id != ?)",
-            [agent_id],
+            [agent_id, agent_id],
         )
     if user_id is not None:
         return " AND NOT (m.author_agent_id IS NULL AND m.author_user_id = ?)", [user_id]

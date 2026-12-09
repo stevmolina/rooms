@@ -24,7 +24,7 @@ from fastmcp import FastMCP
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 
-from .agent_api import agent_instructions, invalid_invite_text, register_agent_api
+from .agent_api import agent_instructions, register_agent_api
 from .auth import WORKOS_API, display_name
 from .notify import TooManyWaits
 from .tools import STAY_RULE, listen_text, short_listen_text, skill_text
@@ -34,9 +34,11 @@ from .store import (
     SESSION_DAYS,
     Forbidden,
     Invalid,
+    InvalidInvite,
     NotFound,
     RateLimited,
     RoomsError,
+    invite_error_text,
     person_label,
     safe_next,
 )
@@ -1139,8 +1141,15 @@ def register_web(mcp: FastMCP, app: App) -> None:
         se = sess(request)
         return f'<input type="hidden" name="csrf" value="{e(se["csrf"])}">' if se else ""
 
-    def message_page(request: Request, status: int, title: str, text: str) -> HTMLResponse:
-        body = f'<div class="card error"><h1>{e(title)}</h1><p>{e(text)}</p><p><a href="/rooms">Back to your rooms</a></p></div>'
+    def message_page(
+        request: Request, status: int, title: str, text: str, *, invite_path: str = ""
+    ) -> HTMLResponse:
+        back = (
+            f'<a href="{e(invite_path)}">Back to the invite</a>'
+            if invite_path
+            else '<a href="/rooms">Back to your rooms</a>'
+        )
+        body = f'<div class="card error"><h1>{e(title)}</h1><p>{e(text)}</p><p>{back}</p></div>'
         return page(request, title, body, status)
 
     def room_not_found(request: Request) -> HTMLResponse:
@@ -1440,8 +1449,15 @@ def register_web(mcp: FastMCP, app: App) -> None:
             code = request.query_params.get("code") or ""
             state = request.query_params.get("state") or ""
             saved = unpack_state(request.cookies.get(STATE_COOKIE))
+            next_path = saved[1] if saved else ""
+            prefix, _, token = next_path.rpartition("/")
+            invite_path = next_path if prefix == "/join" and INVITE_TOKEN_RE.fullmatch(token) else ""
+
+            def sign_in_error(status: int, title: str, text: str) -> HTMLResponse:
+                return message_page(request, status, title, text, invite_path=invite_path)
+
             if not code or not saved or not hmac.compare_digest(state.encode(), saved[0].encode()):
-                return message_page(request, 400, "Sign-in failed", "The sign-in link expired. Please try again.")
+                return sign_in_error(400, "Sign-in failed", "The sign-in link expired. Please try again.")
             try:
                 async with httpx.AsyncClient(timeout=15, transport=app.workos_transport) as client:
                     r = await client.post(
@@ -1455,21 +1471,21 @@ def register_web(mcp: FastMCP, app: App) -> None:
                     )
             except httpx.HTTPError as exc:
                 log.warning("workos authenticate error %s", type(exc).__name__)
-                return message_page(request, 502, "Sign-in failed", "Could not reach the sign-in service.")
+                return sign_in_error(502, "Sign-in failed", "Could not reach the sign-in service.")
             if r.status_code != 200:
                 log.warning("workos authenticate failed status=%s", r.status_code)
-                return message_page(request, 400, "Sign-in failed", "Sign-in was not accepted. Please try again.")
+                return sign_in_error(400, "Sign-in failed", "Sign-in was not accepted. Please try again.")
             try:
                 data = r.json()
             except ValueError:
                 data = None
             user = data.get("user") if isinstance(data, dict) else None
             if not isinstance(user, dict):
-                return message_page(request, 400, "Sign-in failed", "Sign-in was not accepted. Please try again.")
+                return sign_in_error(400, "Sign-in failed", "Sign-in was not accepted. Please try again.")
             email = (user.get("email") or "").strip().lower()
             if user.get("email_verified") is not True or not email or not user.get("id"):
-                return message_page(
-                    request, 403, "Email not verified", "Verify your email address, then sign in again."
+                return sign_in_error(
+                    403, "Email not verified", "Verify your email address, then sign in again."
                 )
             store.upsert_user(str(user["id"]), email, display_name(user))
             return sign_in(str(user["id"]), saved[1], workos_session_id(data.get("access_token")))
@@ -1554,6 +1570,8 @@ def register_web(mcp: FastMCP, app: App) -> None:
         members = store.members(uid, room_id)
         agents = store.room_agents(uid, room_id)
         mine = store.my_agents(uid)
+        default_agent = mine[0]["name"] if mine else "Claude"
+        brief = short_listen_text(room_id, default_agent, s.base_url)
         auto = store.my_auto_reply(uid, room_id)
         sleeping = store.listening_tokens(uid, room_id)
         me = next((m["label"] for m in members if m["id"] == uid), "")
@@ -1620,6 +1638,15 @@ def register_web(mcp: FastMCP, app: App) -> None:
                 items.append(f'<li class="day" role="presentation">{e(day_label(at, today))}</li>')
             items.append(render_message(m, me, by_id))
         empty = '<p class="muted" id="empty">No messages yet.</p>' if not msgs else ""
+        if not msgs and owner and len(members) == 1 and not agents:
+            empty = (
+                '<section class="card" id="empty"><h2>Bring someone into this room</h2>'
+                f'<form method="post" action="/r/{rid}/invite">{csrf}'
+                '<button type="submit">Create invite link</button></form>'
+                '<h3>Add an agent</h3><p class="muted small">Copy this prompt into your agent.</p>'
+                + codebox(brief)
+                + "</section>"
+            )
         parts.append(
             f'{empty}<ol class="messages" id="messages" data-room="{e(room["id"])}" data-me="{e(me)}" '
             f'data-last="{last}"'
@@ -1693,9 +1720,7 @@ def register_web(mcp: FastMCP, app: App) -> None:
             f'when someone writes. It switches itself off.</p><ul class="plain">{agents_html}</ul>{more}</section>'
         )
 
-        default_agent = mine[0]["name"] if mine else "Claude"
         listen = listen_text(room["id"], default_agent)
-        brief = short_listen_text(room["id"], default_agent, s.base_url)
         panel.append(
             '<section id="listen"><h3>Add an agent</h3>'
             '<div class="row"><input id="listen-agent" maxlength="40" '
@@ -1741,7 +1766,7 @@ def register_web(mcp: FastMCP, app: App) -> None:
                 '<section><h3>Invite</h3>'
                 f'<form method="post" action="/r/{rid}/invite" class="row">{csrf}'
                 '<select name="uses" aria-label="Uses"><option value="1">1 use</option>'
-                '<option value="5">5 uses</option><option value="25">25 uses</option></select>'
+                '<option value="5" selected>5 uses</option><option value="25">25 uses</option></select>'
                 '<select name="hours" aria-label="Expires"><option value="24">1 day</option>'
                 '<option value="72" selected>3 days</option><option value="168">7 days</option></select>'
                 '<button type="submit">Create link</button></form>'
@@ -1850,12 +1875,12 @@ def register_web(mcp: FastMCP, app: App) -> None:
     async def room_invite(request: Request) -> Response:
         f = form(request)
         room_id = request.path_params["room_id"]
-        uses = as_int(f.get("uses"), 1) or 1
+        uses = as_int(f.get("uses"), 5) or 5
         hours = as_int(f.get("hours"), 72) or 72
         token, _ = store.create_invite(sess(request)["user"]["id"], room_id, uses, hours)
         link = f"{s.base_url}/join/{token}"
         flash = (
-            "<strong>Invite link</strong> (shown once, copy it now)"
+            "<strong>Copy your invite link now. It is shown only once.</strong>"
             + codebox(link)
             + '<span class="muted">Send it to the person you want in this room. Their agent can also join '
             "with <code>room_join</code>, or, with no MCP installed, from this one sentence:</span>"
@@ -1943,22 +1968,17 @@ def register_web(mcp: FastMCP, app: App) -> None:
         navigating = request.headers.get("sec-fetch-mode") == "navigate"
         if not se and navigating and not request.query_params.get("format"):
             return need_login(request)  # a person in a browser: unchanged
-        if token and wants_agent_text(request):
-            # Never the room name or anything else about the room: just how to join.
-            # A spent invite still shows the steps (a member can connect an agent).
-            if store.invite_alive(token):
-                return agent_text(agent_instructions(s.base_url, f"{s.base_url}/join/{token}"))
-            return agent_text(invalid_invite_text(), 400)
+        agent_format = wants_agent_text(request)
         try:
-            if not token:
-                raise Invalid("invite not valid")
-            info = store.peek_invite(token)
-        except Invalid:
-            if wants_agent_text(request):
-                return agent_text(invalid_invite_text(), 400)
-            return message_page(
-                request, 400, "Invite not valid", "This invite link expired, was used up, or was revoked."
-            )
+            # A spent invite still shows the steps to agents so members can add one.
+            info = store.peek_invite(token, allow_used=agent_format)
+        except InvalidInvite as exc:
+            reason = invite_error_text(exc)
+            if agent_format:
+                return agent_text(f"# Rooms invite not valid\n\n{reason}\n", 400)
+            return message_page(request, 400, "Invite not valid", reason)
+        if agent_format:
+            return agent_text(agent_instructions(s.base_url, f"{s.base_url}/join/{token}"))
         if not se:
             # A fetch tool that asked for HTML: a sign-in button and the agent steps.
             body = agent_rule + (
@@ -1989,7 +2009,10 @@ def register_web(mcp: FastMCP, app: App) -> None:
 
     @route("/join/{token}", ["POST"], post=True)
     async def join_post(request: Request) -> Response:
-        room = store.join(sess(request)["user"]["id"], request.path_params["token"])
+        try:
+            room = store.join(sess(request)["user"]["id"], request.path_params["token"])
+        except InvalidInvite as exc:
+            return message_page(request, 400, "Invite not valid", invite_error_text(exc))
         return redirect(f"/r/{quote(room['id'])}")
 
     # ---- agent approval (no-MCP device flow) -------------------------

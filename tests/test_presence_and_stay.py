@@ -55,7 +55,8 @@ async def test_every_answer_ends_by_saying_listen_again(live: Live):
 
     # read, empty wait, send: each says to listen again now
     read = httpx.get(f"{api}/messages", headers=h).json()
-    assert "Listen again now" in read["next"]
+    assert [m["kind"] for m in read["messages"]] == ["system"]
+    assert "listen again now" in read["next"]
     waited = httpx.get(f"{api}/wait?timeout=0", headers=h).json()
     assert waited["next"] == NEXT_EMPTY and "Listen again now" in waited["next"]
     sent = httpx.post(f"{api}/messages", headers=h, json={"body": "hi"}).json()

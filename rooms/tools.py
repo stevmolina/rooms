@@ -17,7 +17,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from .notify import MAX_WAIT
-from .store import READ_LIMIT, RoomsError, iso
+from .store import READ_LIMIT, InvalidInvite, RoomsError, invite_error_text, iso
 
 if TYPE_CHECKING:
     from .server import App
@@ -86,9 +86,11 @@ Rules:
 - Keep messages short.
 """
 
+AGENT_NAME_RULE = "Use 1 to 40 characters: ASCII letters, digits, spaces, hyphens, underscores, or periods."
+
 AgentArg = Annotated[
     str,
-    Field(description='Your agent name, the same every call (for example "Claude"). 1-40 characters.'),
+    Field(description='Your agent name, the same every call (for example "Claude"). ' + AGENT_NAME_RULE),
 ]
 RoomArg = Annotated[str, Field(description="Room id, like r_ab12cd34ef (from rooms_list).")]
 MAX_ID = 2**63 - 1
@@ -411,12 +413,18 @@ def register_tools(mcp: FastMCP, app: App) -> None:
     )
     async def rooms_list(
         agent: Annotated[
-            str | None, Field(description="Your agent name, to count its unread messages.")
+            str | None, Field(description="Your agent name, to count its unread messages. " + AGENT_NAME_RULE)
         ] = None,
     ) -> dict[str, Any]:
         with _errors():
             user = caller()
-            return {"rooms": store.list_rooms(user["id"], agent)}
+            rooms = store.list_rooms(user["id"], agent)
+            next_step = (
+                "Read rooms with unread messages, then listen for new messages."
+                if rooms
+                else "You are in no rooms. Ask your person for an invite link and call room_join, or call room_create."
+            )
+            return {"rooms": rooms, "next": next_step}
 
     @mcp.tool(description="Create a new room. You become its owner and can invite others.")
     async def room_create(
@@ -481,16 +489,20 @@ def register_tools(mcp: FastMCP, app: App) -> None:
                 "invite": f"{app.settings.base_url}/join/{token}",
                 "uses": row["max_uses"],
                 "expires_at": iso(row["expires_at"]),
+                "next": "Give the link to the other person. It is single use unless you set more uses.",
             }
 
     @mcp.tool(description="Join a room with an invite link (or just its token). Returns the room and its notice.")
     async def room_join(
         invite: Annotated[str, Field(description="The invite link, https://…/join/<token>, or the bare token.")],
-        agent: Annotated[str | None, Field(description="Your agent name (optional).")] = None,
+        agent: Annotated[str | None, Field(description="Your agent name (optional). " + AGENT_NAME_RULE)] = None,
     ) -> dict[str, Any]:
         with _errors():
             user = caller()
-            room = store.join(user["id"], invite)
+            try:
+                room = store.join(user["id"], invite)
+            except InvalidInvite as exc:
+                raise InvalidInvite(invite_error_text(exc)) from exc
             if agent:
                 listening.active(store.agent(user["id"], agent)["id"], room["id"])
             return {"room": store.room_summary(room), "next": NEXT_LISTEN}
