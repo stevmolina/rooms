@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import re
 import time
@@ -52,6 +53,7 @@ class App:
 
     def __post_init__(self) -> None:
         self.memory = RoomMemory(self.store)
+        self.store.on_join = self.notifier.bump
         self.listening.on_listen = self.store.touch_listen
         self.listening.on_stop = self.store.forget_listen
 
@@ -105,12 +107,21 @@ class AccessLog:
         try:
             await self.app(scope, receive, send_wrapper)
         finally:
+            method = scope.get("method", "?")
+            path = redact_path(scope.get("path", ""))
+            client = ""
+            if method == "POST" and path == "/mcp" and status["code"] == 401:
+                headers = dict(scope.get("headers", []))
+                if headers.get(b"authorization", b"").lower().startswith(b"bearer "):
+                    user_agent = headers.get(b"user-agent", b"")
+                    client = f" client={hashlib.sha256(user_agent).hexdigest()[:12]}"
             access_log.info(
-                "%s %s %s %dms",
-                scope.get("method", "?"),
-                redact_path(scope.get("path", "")),
+                "%s %s %s %dms%s",
+                method,
+                path,
                 status["code"] or "-",
                 (time.monotonic() - start) * 1000,
+                client,
             )
 
 

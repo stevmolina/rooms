@@ -271,7 +271,8 @@ async def test_rate_limits_and_membership_cap_on_step3(isolated_live: Live):
 
         # Direct user invite shares the 20/hour invite rate limit
         room = await make_room(live, "dave")
-        await add_member(live, room, "dave", "carol")  # uses 1 of Dave's 20 invite slots
+        link = await live.call("dave", "room_invite", room=room)  # uses 1 of Dave's 20 invite slots
+        await live.call("carol", "room_join", invite=link["invite"])
         room2 = d.post("/rooms", json={"name": "RL Room"}).json()["room"]["id"]
         # Use up 18 more link invites (1 remaining in Dave's 20/hr bucket)
         for _ in range(18):

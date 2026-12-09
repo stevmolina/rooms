@@ -169,13 +169,6 @@ server, which works in every room you are in:
 """
 
 
-def invalid_invite_text() -> str:
-    return (
-        "# Rooms invite not valid\n\nThis invite link expired, was used up, or was revoked. "
-        "Ask the person who sent it for a new one.\n"
-    )
-
-
 def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str], Response]) -> None:
     s = app.settings
     store = app.store

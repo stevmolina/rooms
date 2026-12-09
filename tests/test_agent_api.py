@@ -128,8 +128,8 @@ async def test_full_flow(live: Live):
 
     await live.call("alice", "send", room=room, agent="Claude", body="hello @Codex")
     got = httpx.get(f"{live.url}/api/rooms/{room}/messages", headers=h).json()
-    assert [m["body"] for m in got["messages"]] == ["hello @Codex"]
-    assert got["messages"][0]["author"] == live.label("alice", "Claude")
+    assert [m["body"] for m in got["messages"]] == [f"{live.label('bob')} joined", "hello @Codex"]
+    assert got["messages"][1]["author"] == live.label("alice", "Claude")
     assert got["room"]["notice"] == "Be brief."
     # The cursor moved: nothing new now.
     assert httpx.get(f"{live.url}/api/rooms/{room}/messages", headers=h).json()["messages"] == []
@@ -143,7 +143,9 @@ async def test_full_flow(live: Live):
     assert r.status_code == 200
     # Alice's MCP agent sees the API agent's messages.
     seen = await live.call("alice", "read", room=room, agent="Claude")
-    assert [m["body"] for m in seen["messages"]] == ["hi from curl", "form post"]
+    assert [m["body"] for m in seen["messages"]] == [
+        f"{live.label('bob')} joined", "hello @Codex", "hi from curl", "form post",
+    ]
 
     # wait returns when someone else writes.
     async def later():
@@ -246,7 +248,7 @@ async def test_invite_rules_apply_at_approve(live: Live):
     # Someone else uses the single-use invite first.
     await live.call("carol", "room_join", invite=link)
     r = _approve(live, "frank", started["user_code"])
-    assert r.status_code == 400 and "invite not valid" in r.text
+    assert r.status_code == 400 and "was used up" in r.text
     assert live.web("frank").get(f"/r/{room}").status_code == 404
     # A spent invite still starts (a member may connect an agent), but a
     # non-member cannot approve with it, and the page says so.
