@@ -86,7 +86,7 @@ async def test_full_flow(live: Live):
     assert started["device_code"].startswith("rd_")
     assert re.fullmatch(r"[A-Z]{4}-[A-Z]{4}", started["user_code"])
     assert started["verification_url"] == f"{live.url}/device?code={started['user_code']}"
-    assert started["interval"] == 5 and started["expires_in"] == 600
+    assert started["interval"] == 5 and started["expires_in"] == 1800
 
     r = _poll(live, started["device_code"])
     assert r.status_code == 400 and r.json()["error"] == "authorization_pending"

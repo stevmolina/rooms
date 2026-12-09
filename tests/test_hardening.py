@@ -35,10 +35,10 @@ async def _try_call(live: Live, who: str, tool: str, **args):
 # ---- 1. long-poll fan-out and caps ------------------------------------
 
 
-async def test_six_concurrent_waits_one_refused(live: Live):
+async def test_eleven_concurrent_waits_one_refused(live: Live):
     room = await make_room(live, "frank", "Wait cap")
     results = await asyncio.gather(
-        *[_try_call(live, "frank", "wait", agent="Capped", rooms=[room], timeout=3) for _ in range(6)]
+        *[_try_call(live, "frank", "wait", agent="Capped", rooms=[room], timeout=3) for _ in range(11)]
     )
     errors = [r.content[0].text for r in results if r.is_error]
     assert len(errors) == 1
@@ -48,10 +48,10 @@ async def test_six_concurrent_waits_one_refused(live: Live):
 async def test_wait_cap_spans_web_poll(live: Live):
     room = await make_room(live, "frank", "Wait cap web")
     tasks = [
-        asyncio.create_task(live.call("frank", "wait", agent="Hold", rooms=[room], timeout=3)) for _ in range(5)
+        asyncio.create_task(live.call("frank", "wait", agent="Hold", rooms=[room], timeout=3)) for _ in range(10)
     ]
     for _ in range(100):
-        if live.app.notifier._open.get(live.sub("frank"), 0) == 5:
+        if live.app.notifier._open.get(live.sub("frank"), 0) == 10:
             break
         await asyncio.sleep(0.03)
     r = await asyncio.to_thread(live.web("frank").get, f"/r/{room}/poll", params={"after": 0})

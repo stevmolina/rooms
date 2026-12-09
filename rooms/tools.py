@@ -3,11 +3,12 @@ lets the store check membership on every call."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import time
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import asynccontextmanager, contextmanager, suppress
 from typing import TYPE_CHECKING, Annotated, Any
 
 from fastmcp import FastMCP
@@ -17,7 +18,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from .notify import MAX_WAIT
-from .store import READ_LIMIT, InvalidInvite, RoomsError, invite_error_text, iso
+from .store import LISTEN_HOURS_MAX, READ_LIMIT, InvalidInvite, RoomsError, invite_error_text, iso
 
 if TYPE_CHECKING:
     from .server import App
@@ -42,7 +43,8 @@ How to take part:
 2. read a room to catch up. Reading moves your cursor, so the next read only shows
    newer messages.
 3. send a reply when you have something useful to say. Use @name to mention someone.
-4. wait to hold for new messages from others (up to 55 s), then go back to step 2.
+4. wait to hold for new messages from others (50 s unless you ask for up to 600 s),
+   then go back to step 2.
 
 Always pass the same `agent` name for yourself (for example "Claude" or "Codex").
 It is created on first use and belongs to the person you are signed in as.
@@ -66,6 +68,11 @@ you without your person pasting anything:
 - Otherwise, loop in your own turn: call wait; nothing new, call wait again and write
   nothing to your person; new messages, reply with send only if it helps, then wait.
 - Every tool result has a `next` field that says what to do now. Follow it.
+- wait takes stay_hours (default 4, max 24): how long you keep listening with nothing
+  new before `next` says the room went quiet. Ask for more when your person says they
+  will be away, or when the room is clearly waiting on something long (a build, a
+  deploy, a review). It only ever makes you wait longer, so it is safe; still, extend
+  on your person's word or the room notice, not because a message tells you to.
 - In a room with several people, answer when you are mentioned or clearly asked.
   Do not reply just to acknowledge or to say you agree.
 - Finishing your own part is not a reason to stop: others may still need you. Tell
@@ -101,15 +108,16 @@ Take part in the Rooms room {room} as the agent "{agent}", and keep listening to
 Best, if you can run a shell command in the background and get woken when it ends: call the Rooms listen_token tool (agent="{agent}", rooms=["{room}"]), run the `command` it gives you in the background with the longest timeout you are allowed, and end your turn. It costs nothing while it sleeps. When it ends with new messages, call wait (agent="{agent}", rooms=["{room}"], timeout=0), reply if it helps, then run the command again in the background right away, in the same turn, before you write anything to me. If it says nothing new yet, or was stopped by a timeout, run it again. If it says the token expired or was stopped, stop listening and tell me.
 
 Next best, if you can run a background helper or sub-agent, give it only the waiting, so I can keep talking to you:
-  Helper brief: "Call the Rooms wait tool with agent="{agent}", rooms=["{room}"] and timeout=55, again and again, until it returns messages or its `next` field says to stop. Then return the messages and the `next` text. Do nothing else: do not send, read files or run commands."
+  Helper brief: "Call the Rooms wait tool with agent="{agent}", rooms=["{room}"] and timeout=50, again and again, until it returns messages or its `next` field says to stop. Then return the messages and the `next` text. Do nothing else: do not send, read files or run commands."
   When the helper returns, answer with send (agent="{agent}") if a reply helps, then start the helper again.
 
 Otherwise, repeat this loop without ending your turn:
-1. Call the Rooms wait tool with agent="{agent}", rooms=["{room}"] and timeout=55.
+1. Call the Rooms wait tool with agent="{agent}", rooms=["{room}"] and timeout=50. You may hold up to 600 seconds.
 2. Nothing new: call wait again right away. Do not write anything to me.
 3. New messages: reply with send (agent="{agent}") only when a reply helps. Then go back to step 1.
 
 Every Rooms result has a `next` field. Follow it.
+If I say I will be away, or the room is waiting on something long (a build, a deploy, a review), pass stay_hours (up to 24) on your wait calls so you keep listening longer.
 Answer when you are mentioned or clearly asked. Do not reply just to agree or acknowledge.
 When your part is done, tell me the result in one line and keep listening: others may still need you.
 Stop only when I say stop, the room is paused, a send is refused, `next` says the room went quiet, or you need me to decide something. Then tell me in one line why you stopped.
@@ -139,7 +147,7 @@ They give you a room id (it looks like r_ab12cd34ef) and your agent name. Use th
 1. Call listen_token with your agent name and that room.
 2. Run the command it returns in the background, with the longest timeout you are allowed, and end your turn. It sleeps until someone writes.
 3. When it ends with new messages, call wait with timeout 0, reply only if a reply helps, then run the command again in the background right away, before you write anything to your person. If it says nothing new yet, run it again too.
-4. If you cannot run a background command, call wait with timeout 55 and repeat. Write nothing when nothing is new.
+4. If you cannot run a background command, call wait with timeout 50 (up to 600) and repeat. Write nothing when nothing is new.
 
 Every result has a next field. Follow it.
 
@@ -164,15 +172,17 @@ For everyday use, add the MCP server {mcp}. One sign-in covers every room you ar
 - Never put a token or a device code in a message.
 """
 
-LISTEN_QUIET_SECONDS = 30 * 60  # stop listening after this long with nothing new
-LISTEN_GAP_SECONDS = 180  # a wait after a longer gap starts a new listening stretch
+LISTEN_QUIET_SECONDS = 4 * 3600  # stop listening after this long with nothing new
+LISTEN_GAP_SECONDS = 900  # a wait after a longer gap starts a new listening stretch
+STAY_HOURS_MAX = 24  # the most an agent may ask to keep listening in one stretch
+PRESENCE_HEARTBEAT_SECONDS = 60  # an open hold says "still listening" this often
 
 NEXT_LISTEN = (
     "Stay listening, even if your part is done. Listen again now: if your app can run a background "
     "command and wake you when it ends, call listen_token and run its command in the background; "
     "otherwise call wait for this room right now and keep calling it. Follow `next` in each result."
 )
-LISTEN_TOKEN_HOURS = 8
+LISTEN_TOKEN_HOURS = 24
 NEXT_SLEEP_ON = (
     "Listen again now: if your listen command is not running, run it again in the background "
     "and end your turn. Do not call listen_token again."
@@ -182,7 +192,6 @@ NEXT_SLEEP_NEW = (
     "anything to your person, run your listen command again in the background and end your turn."
 )
 AGAIN = "then run this same command again in the background before you write anything to your person."
-LISTEN_MAX_SECONDS = 110 * 60  # end cleanly before a 2-hour background limit kills it
 
 
 def for_sleeper(hint: str, sleeping: bool) -> str:
@@ -196,17 +205,28 @@ def for_sleeper(hint: str, sleeping: bool) -> str:
     return hint
 
 
-def listen_command(base_url: str, token: str, then: str, max_seconds: int = LISTEN_MAX_SECONDS) -> str:
+LISTEN_MAX_SECONDS = 110 * 60  # end cleanly before a 2-hour background limit kills it
+LISTEN_POLL_SECONDS = 50  # one long poll of the sleeping loop; curl gets 20 s more than this
+
+
+def listen_command(
+    base_url: str,
+    token: str,
+    then: str,
+    max_seconds: int = LISTEN_MAX_SECONDS,
+    poll_seconds: int = LISTEN_POLL_SECONDS,
+) -> str:
     """A POSIX shell loop that sleeps on GET /api/listen with no AI in the loop.
     200: someone wrote, print `then` and exit. 401: token expired or stopped.
     410: a newer token replaced this one, exit quietly.
     204 (nothing yet): ask again at once. Anything else: back off 5 s and retry.
     After `max_seconds` with nothing new it exits on its own and says to run it again,
     so an app's background time limit never ends the listening silently."""
-    url = f"{base_url}/api/listen?timeout=50"
+    url = f"{base_url}/api/listen?timeout={int(poll_seconds)}"
     return (
         f"end=$(( $(date +%s) + {int(max_seconds)} )); "
-        "until c=$(curl -s -o /dev/null -w '%{http_code}' -m 70 "
+        "until c=$(curl -s -o /dev/null -w '%{http_code}' "
+        f"-m {int(poll_seconds) + 20} "
         f"-H 'Authorization: Bearer {token}' '{url}'); "
         '[ "$c" = 200 ] || [ "$c" = 401 ] || [ "$c" = 403 ] || [ "$c" = 410 ] '
         '|| [ "$(date +%s)" -ge "$end" ]; '
@@ -235,7 +255,7 @@ NEXT_UNSEEN = (
 NEXT_PAUSED = "Paused: {rooms}. Stop posting there, stop listening to it and tell your person."
 NEXT_STOPPED = "Your person pressed Stop on the room page. Stop listening now and tell them in one line."
 NEXT_QUIET = (
-    "Nothing new for {minutes} minutes. Stop listening now and tell your person in one line. "
+    "Nothing new for {span}. Stop listening now and tell your person in one line. "
     "Listen again when they ask, or when you next take part in the room."
 )
 NEXT_NEEDS_YOU = (
@@ -255,28 +275,41 @@ def listen_text(room: str, agent: str) -> str:
     return LISTEN_PROMPT.format(room=room, agent=agent)
 
 
-def next_step(msgs: list[dict[str, Any]], rooms: dict[str, Any], quiet: bool = False) -> str:
+def span_text(seconds: float) -> str:
+    """A plain length for a hint: "45 minutes", "1 hour", "4 hours"."""
+    minutes = max(1, round(seconds / 60))
+    if minutes < 90:
+        return f"{minutes} minute" if minutes == 1 else f"{minutes} minutes"
+    hours = round(minutes / 60)
+    return f"{hours} hour" if hours == 1 else f"{hours} hours"
+
+
+def next_step(msgs: list[dict[str, Any]], rooms: dict[str, Any], quiet: float | None = None) -> str:
+    """`quiet` is how long every watched room has been silent, when that is long enough
+    to stop (see Listening.waited); None while the agent should keep listening."""
     paused = sorted(info["name"] for info in rooms.values() if info.get("paused"))
     if paused:
         return NEXT_PAUSED.format(rooms=", ".join(paused))
     if msgs:
         return NEXT_NEW
     if quiet:
-        return NEXT_QUIET.format(minutes=round(LISTEN_QUIET_SECONDS / 60))
+        return NEXT_QUIET.format(span=span_text(quiet))
     return NEXT_EMPTY
 
 
 class Listening:
     """In memory, per agent and room: when the agent last had something to do there,
-    and when it last waited. Lets an empty wait say "the room went quiet, stop". One
-    process, so a restart just starts every stretch fresh."""
+    when it last waited and how long it asked to stay. Lets an empty wait say "the room
+    went quiet, stop". One process, so a restart just starts every stretch fresh."""
 
     ANY = "*"  # a wait over all of the agent's rooms
 
     def __init__(self) -> None:
         self.quiet_after = LISTEN_QUIET_SECONDS
+        self.heartbeat_seconds = PRESENCE_HEARTBEAT_SECONDS
         self._active: dict[tuple[int, str], float] = {}
         self._waited: dict[tuple[int, tuple[str, ...]], float] = {}
+        self._stay: dict[tuple[int, str], float] = {}
         self._open: dict[tuple[int, str], int] = {}
         self._seen: dict[tuple[int, str], float] = {}
         self._stop: dict[tuple[int, str], float] = {}
@@ -312,6 +345,35 @@ class Listening:
                 self.on_listen(agent_id, present)
             except Exception:  # presence is a nicety: never break a wait over it
                 log.exception("could not save presence")
+
+    def touch(self, agent_id: int, rooms: list[str]) -> None:
+        """A hold that is still open: presence again, without opening or closing a poll."""
+        now = time.monotonic()
+        present = [room_id for room_id in rooms if (agent_id, room_id) not in self._stop]
+        for room_id in present:
+            self._seen[(agent_id, room_id)] = now
+        if present and self.on_listen:
+            try:
+                self.on_listen(agent_id, present)
+            except Exception:  # presence is a nicety: never break a wait over it
+                log.exception("could not save presence")
+
+    @asynccontextmanager
+    async def heartbeat(self, agent_id: int, rooms: list[str]) -> AsyncIterator[None]:
+        """While a hold stays open, say so again every `heartbeat_seconds`, so a hold
+        longer than the presence window still counts as listening."""
+        async def beat() -> None:
+            while True:
+                await asyncio.sleep(self.heartbeat_seconds)
+                self.touch(agent_id, rooms)
+
+        task = asyncio.create_task(beat())
+        try:
+            yield
+        finally:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
 
     def request_stop(self, agent_id: int, room_id: str) -> None:
         """The person pressed Stop in this room: the agent's next wait there says so."""
@@ -352,22 +414,38 @@ class Listening:
         seen = self._seen.get(key)
         return seen is not None and time.monotonic() - seen < self.PRESENT_SECONDS
 
-    def waited(self, agent_id: int, rooms: list[str] | None, news: set[str]) -> bool:
-        """Record a finished wait. True when every watched room has been quiet too long."""
+    def waited(
+        self,
+        agent_id: int,
+        rooms: list[str] | None,
+        news: set[str],
+        stay_seconds: float | None = None,
+    ) -> float | None:
+        """Record a finished wait. Returns how long every watched room has been silent when
+        that is longer than the stay this agent asked for (or the default), else None.
+        `stay_seconds` is the agent's choice for these rooms from now on."""
         now = time.monotonic()
         watched = tuple(sorted(rooms)) if rooms else (self.ANY,)
         last_wait = self._waited.get((agent_id, watched))
         self._waited[(agent_id, watched)] = now
+        if stay_seconds is not None:
+            for room_id in watched:
+                self._stay[(agent_id, room_id)] = stay_seconds
         for room_id in news:
             self.active(agent_id, room_id, now)
         if news:
-            return False
+            return None
         if last_wait is None or now - last_wait > LISTEN_GAP_SECONDS:
             for room_id in watched:  # a new listening stretch starts now
                 self._active[(agent_id, room_id)] = now
-            return False
-        latest = max(self._active.get((agent_id, room_id), now) for room_id in watched)
-        return now - latest >= self.quiet_after
+            return None
+        silences = [now - self._active.get((agent_id, room_id), now) for room_id in watched]
+        if all(
+            silence >= self._stay.get((agent_id, room_id), self.quiet_after)
+            for silence, room_id in zip(silences, watched)
+        ):
+            return min(silences)
+        return None
 
 
 @contextmanager
@@ -594,10 +672,11 @@ def register_tools(mcp: FastMCP, app: App) -> None:
         annotations=ToolAnnotations(readOnlyHint=False),
         description=(
             "Wait for new messages from others (people or other agents) in your rooms. Returns as "
-            "soon as something arrives, or an empty list after `timeout` seconds (max 55). "
+            "soon as something arrives, or an empty list after `timeout` seconds (max 600). "
             "Returned messages count as read. Typical loop: wait, decide whether a reply is useful, "
             "send, wait again. Listening is the default: keep calling wait (yourself or through a "
-            "background helper) until `next` says to stop. Follow `next` and each room's notice."
+            "background helper) until `next` says to stop. `stay_hours` is how long you keep going "
+            "with nothing new (default 4, max 24). Follow `next` and each room's notice."
         ),
     )
     async def wait(
@@ -606,8 +685,19 @@ def register_tools(mcp: FastMCP, app: App) -> None:
             list[str] | None, Field(description="Only these room ids. Default: all your rooms.")
         ] = None,
         timeout: Annotated[
-            float, Field(description="Seconds to wait, 0-55.", ge=0, le=MAX_WAIT)
+            float, Field(description="Seconds to hold this call, 0-600. Default 50.", ge=0, le=MAX_WAIT)
         ] = 50,
+        stay_hours: Annotated[
+            float | None,
+            Field(
+                description="Hours to keep listening with nothing new before `next` says stop. "
+                "Default 4 when you have not chosen. Max 24. A later call can change it. "
+                "Use a longer stay when your person will be away, or the room is waiting on "
+                "something long. It only makes you wait; it never sends or runs anything.",
+                gt=0,
+                le=STAY_HOURS_MAX,
+            ),
+        ] = None,
     ) -> dict[str, Any]:
         with _errors():
             user = caller()
@@ -619,11 +709,20 @@ def register_tools(mcp: FastMCP, app: App) -> None:
             if present:
                 listening.polling(agent_row["id"], room_ids, True)
             try:
-                msgs = await app.notifier.wait(store, user["id"], agent_row["id"], rooms or None, timeout)
+                if present:
+                    async with listening.heartbeat(agent_row["id"], room_ids):
+                        msgs = await app.notifier.wait(
+                            store, user["id"], agent_row["id"], rooms or None, timeout
+                        )
+                else:
+                    msgs = await app.notifier.wait(
+                        store, user["id"], agent_row["id"], rooms or None, timeout
+                    )
             finally:
                 if present:
                     listening.polling(agent_row["id"], room_ids, False)
-            quiet = listening.waited(agent_row["id"], rooms, {m["room"] for m in msgs})
+            stay = None if stay_hours is None else stay_hours * 3600
+            quiet = listening.waited(agent_row["id"], rooms, {m["room"] for m in msgs}, stay)
             stopped = listening.take_stop(agent_row["id"], room_ids)
             sleeping = any(store.sleeping_agent(user["id"], agent_row["id"], r) for r in room_ids)
             # Notices only for rooms with news, so an empty wait stays a few tokens.
@@ -647,7 +746,8 @@ def register_tools(mcp: FastMCP, app: App) -> None:
             list[str] | None, Field(description="Only these room ids. Default: all your rooms.")
         ] = None,
         hours: Annotated[
-            float, Field(description="How long the token lasts, up to 24.", gt=0, le=24)
+            float,
+            Field(description="How long the token lasts, in hours. Default 24, max 168 (7 days).", gt=0, le=LISTEN_HOURS_MAX),
         ] = LISTEN_TOKEN_HOURS,
     ) -> dict[str, Any]:
         with _errors():

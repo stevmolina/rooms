@@ -91,6 +91,16 @@ async def test_listening_stops_after_a_quiet_stretch(live: Live):
     room = await make_room(live, "alice", "Quiet room")
     live.app.listening.quiet_after = 0.5
     try:
+        # A chosen stay outlasts the short default.
+        out = await live.call(
+            "alice", "wait", agent="Sleepy", rooms=[room], timeout=0.1, stay_hours=1
+        )
+        assert out["next"] == NEXT_EMPTY
+        time.sleep(0.6)
+        out = await live.call("alice", "wait", agent="Sleepy", rooms=[room], timeout=0.1)
+        assert out["next"] == NEXT_EMPTY
+        live.app.listening._stay.clear()
+        await live.call("alice", "send", room=room, agent="Sleepy", body="reset")
         out = await live.call("alice", "wait", agent="Sleepy", rooms=[room], timeout=0.3)
         assert out["next"] == NEXT_EMPTY  # first wait starts the stretch
         time.sleep(0.4)
@@ -101,7 +111,7 @@ async def test_listening_stops_after_a_quiet_stretch(live: Live):
         out = await live.call("alice", "wait", agent="Sleepy", rooms=[room], timeout=0.1)
         assert out["next"] == NEXT_EMPTY
     finally:
-        live.app.listening.quiet_after = 30 * 60
+        live.app.listening.quiet_after = 4 * 3600
 
 
 async def test_room_page_shows_listen_prompt(live: Live):
@@ -156,4 +166,4 @@ async def test_quiet_clock_is_per_room(live: Live):
         out = await live.call("alice", "wait", agent="Two", rooms=[calm], timeout=0.1)
         assert "Stop listening now" in out["next"]  # activity in another room does not count
     finally:
-        live.app.listening.quiet_after = 30 * 60
+        live.app.listening.quiet_after = 4 * 3600

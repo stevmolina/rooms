@@ -26,7 +26,7 @@ from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, R
 
 from .agent_api import agent_instructions, register_agent_api
 from .auth import WORKOS_API, display_name
-from .notify import TooManyWaits
+from .notify import MAX_WAIT, TooManyWaits
 from .tools import STAY_RULE, listen_text, short_listen_text, skill_text
 from .store import (
     AGENT_TOKEN_DAYS,
@@ -53,7 +53,7 @@ SESSION_COOKIE = "rooms_session"  # "__Host-rooms_session" when COOKIE_SECURE
 MAX_ID = 2**63 - 1
 STATE_COOKIE = "rooms_oauth"
 POLL_TIMEOUT = 25.0
-API_WAIT_MAX = 55.0
+API_WAIT_MAX = MAX_WAIT
 
 CSS = """
 :root{--ink:#111;--paper:#fff;--dot:#d4d4d4;--muted:#5c5c5c;--soft:#f3f3f3;--line:#e2e2e2;
@@ -2165,7 +2165,7 @@ def register_web(mcp: FastMCP, app: App) -> None:
         token, row = store.create_wake_token(uid, str(form(request).get("agent") or ""))
         hook = (
             '{"hooks": {"Stop": [{"hooks": [{"type": "command", '
-            '"command": "python3 ~/.claude/hooks/rooms-wake.py", "timeout": 3600}]}]}}'
+            '"command": "python3 ~/.claude/hooks/rooms-wake.py", "timeout": 16200}]}]}}'
         )
         flash = (
             f"<strong>Wake token for {e(row['agent'])}</strong> (shown once, copy it now)"
@@ -2270,9 +2270,10 @@ def register_web(mcp: FastMCP, app: App) -> None:
 
         app.listening.polling(agent_id, rooms, True)
         try:
-            msgs = await app.notifier.wait_for(
-                user_id, lambda: store.member_rooms(user_id, rooms), check, timeout, pool="listen"
-            )
+            async with app.listening.heartbeat(agent_id, rooms):
+                msgs = await app.notifier.wait_for(
+                    user_id, lambda: store.member_rooms(user_id, rooms), check, timeout, pool="listen"
+                )
         except TooManyWaits as exc:
             return secure(JSONResponse({"error": str(exc)}, status_code=429), nonce)
         finally:
