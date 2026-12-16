@@ -202,6 +202,52 @@ def last_id(conn: sqlite3.Connection, room_id: str) -> int:
     return int(r[0] or 0)
 
 
+def latest_by_room(conn: sqlite3.Connection, room_ids: list[str]) -> dict[str, dict[str, Any]]:
+    """The newest single message per room, for the given (already-authorized) room ids."""
+    if not room_ids:
+        return {}
+    placeholders = ",".join("?" for _ in room_ids)
+    rows = conn.execute(
+        _SELECT
+        + f" JOIN (SELECT room_id, MAX(id) AS max_id FROM messages WHERE room_id IN ({placeholders})"
+        " GROUP BY room_id) last ON last.max_id = m.id",
+        room_ids,
+    ).fetchall()
+    return {r["room_id"]: _row(r) for r in rows}
+
+
+def unread_mentions_by_room(
+    conn: sqlite3.Connection,
+    after_by_room: dict[str, int],
+    *,
+    user_id: str,
+    aliases: set[str],
+) -> dict[str, int]:
+    """Count unread non-system, non-checkin messages from others that @mention any of `aliases`."""
+    if not after_by_room or not aliases:
+        return {}
+    clauses = " OR ".join("(m.room_id = ? AND m.id > ?)" for _ in after_by_room)
+    params: list[Any] = []
+    for room_id, after in after_by_room.items():
+        params += [room_id, after]
+    mine_sql, mine_params = _not_mine(None, user_id)
+    rows = conn.execute(
+        f"SELECT m.room_id, m.mentions FROM messages m WHERE ({clauses})"
+        " AND m.system = 0 AND m.checkin = 0 AND m.mentions != '[]'" + mine_sql,
+        params + mine_params,
+    ).fetchall()
+    counts: dict[str, int] = {}
+    for r in rows:
+        try:
+            mentioned = json.loads(r["mentions"] or "[]")
+        except ValueError:
+            continue
+        if any(isinstance(name, str) and name.strip().lower() in aliases for name in mentioned):
+            rid = r["room_id"]
+            counts[rid] = counts.get(rid, 0) + 1
+    return counts
+
+
 def purge_older_than(conn: sqlite3.Connection, room_id: str, cutoff: int) -> int:
     """Delete a room's messages created before `cutoff` (unix seconds)."""
     cur = conn.execute("DELETE FROM messages WHERE room_id = ? AND created_at < ?", (room_id, cutoff))

@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS members (
     user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     role        TEXT NOT NULL CHECK (role IN ('owner', 'member')),
     joined_at   INTEGER NOT NULL,
+    pinned_at   INTEGER,
     PRIMARY KEY (room_id, user_id)
 );
 CREATE INDEX IF NOT EXISTS members_user ON members(user_id);
@@ -274,6 +275,8 @@ MIGRATIONS: list[tuple[str, str, str]] = [
     ("messages", "checkin", "INTEGER NOT NULL DEFAULT 0"),
     # Presence: the last time this agent held a wait or listen poll in the room (unix seconds).
     ("room_agents", "last_listen_at", "INTEGER"),
+    # Personal room pin on the homepage inbox (unix seconds when pinned, NULL = not pinned).
+    ("members", "pinned_at", "INTEGER"),
 ]
 
 

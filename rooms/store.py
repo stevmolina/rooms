@@ -86,6 +86,10 @@ DEFAULT_LIMITS: dict[str, tuple[int, int]] = {
 STATUSES = ("working", "done", "needs_you")
 STATUS_NOTE_MAX = 140
 STATUS_STALE_SECONDS = 6 * 3600
+INBOX_FILTERS = ("all", "unread", "needs_you", "pinned", "paused")
+INBOX_SORTS = ("recent", "created", "name", "unread")
+INBOX_VIEWS = ("list", "grid")
+PREVIEW_MAX = 140
 
 _PROJECT_KEY_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 _AGENT_NAME_RE = re.compile(r"^[A-Za-z0-9 _.\-]{1,40}$")
@@ -254,6 +258,103 @@ def parse_mentions(body: str, explicit: list[str] | None = None) -> list[str]:
         if len(seen) >= MENTIONS_MAX:
             break
     return list(seen.values())
+
+
+def user_mention_aliases(name: str | None) -> set[str]:
+    """Lowercase @mention targets that refer to this person (e.g. 'Steven', 'Steven.Molina')."""
+    cleaned = " ".join((name or "").split()).strip().lower()
+    if not cleaned:
+        return set()
+    aliases = {cleaned}
+    words = cleaned.split(" ")
+    if words and (len(words[0]) >= 2 or len(words) == 1):
+        aliases.add(words[0])
+    if len(words) > 1:
+        for sep in ("", ".", "_", "-"):
+            aliases.add(sep.join(words))
+    return aliases
+
+
+_FENCE_MARKER_RE = re.compile(r"```[^\n`]*")
+
+
+def message_preview_text(body: str | None, limit: int = PREVIEW_MAX) -> str:
+    """Single-line message snippet safe for compact inbox rows."""
+    cleaned = _FENCE_MARKER_RE.sub(" ", "" if body is None else str(body))
+    text = " ".join(cleaned.split())
+    if len(text) > limit:
+        return text[: limit - 1].rstrip() + "…"
+    return text
+
+
+def short_message_author(m: dict[str, Any], user_id: str) -> str:
+    """Compact author label for an inbox preview ('You', 'Renzo', 'Claude', 'Codex · Mati', 'Rooms')."""
+    if m.get("system"):
+        return SYSTEM_AUTHOR
+    if m.get("author_agent_id") is not None:
+        agent_name = str(m["agent_name"] or "Agent")
+        if m["author_user_id"] == user_id:
+            return agent_name
+        first = str(m["user_name"] or "").split(" ", 1)[0]
+        return f"{agent_name} · {first}" if first else agent_name
+    if m["author_user_id"] == user_id:
+        return "You"
+    return str(m["user_name"] or "Someone")
+
+
+def filter_and_sort_inbox(
+    rooms: list[dict[str, Any]],
+    *,
+    flt: str = "all",
+    sort: str = "recent",
+    q: str = "",
+) -> list[dict[str, Any]]:
+    """Apply filter tab, room-name search, and sort order (pinned rooms stay on top)."""
+    active_filter = flt if flt in INBOX_FILTERS else "all"
+    active_sort = sort if sort in INBOX_SORTS else "recent"
+    needle = (q or "").strip().lower()
+
+    out: list[dict[str, Any]] = []
+    for r in rooms:
+        if active_filter == "unread" and not r["unread"]:
+            continue
+        if active_filter == "needs_you" and not r["needs_you"]:
+            continue
+        if active_filter == "pinned" and not r["pinned"]:
+            continue
+        if active_filter == "paused" and not r["paused"]:
+            continue
+        if needle and needle not in str(r["name"]).lower():
+            continue
+        out.append(r)
+
+    if active_sort == "created":
+        out.sort(key=lambda r: (-int(r["pinned"]), -r["created_at"], r["name"].casefold(), r["id"]))
+    elif active_sort == "name":
+        out.sort(key=lambda r: (-int(r["pinned"]), r["name"].casefold(), r["id"]))
+    elif active_sort == "unread":
+        out.sort(
+            key=lambda r: (
+                -int(r["pinned"]),
+                -r["unread"],
+                -r["activity_at"],
+                -r["last_message_id"],
+                r["name"].casefold(),
+                r["id"],
+            )
+        )
+    else:
+        out.sort(
+            key=lambda r: (
+                -int(r["pinned"]),
+                -r["activity_at"],
+                -r["last_message_id"],
+                -r["created_at"],
+                r["name"].casefold(),
+                r["id"],
+            )
+        )
+    return out
 
 
 PRESENCE_SECONDS = 120  # a wait or listen this recent counts as "listening"
@@ -776,6 +877,164 @@ class Store:
                 ).fetchone()[0]
                 out.append(item)
             return out
+
+    def set_room_pin(self, user_id: str, room_id: str, pinned: bool) -> bool:
+        """Pin or unpin a room for this user only. Non-members get NotFound."""
+        now = self.now()
+        with self.db.tx() as c:
+            self._room(c, user_id, room_id)
+            c.execute(
+                "UPDATE members SET pinned_at = ? WHERE room_id = ? AND user_id = ?",
+                (now if pinned else None, room_id, user_id),
+            )
+        return bool(pinned)
+
+    def toggle_room_pin(self, user_id: str, room_id: str) -> bool:
+        """Toggle this user's personal pin on a room. Returns the new pinned state."""
+        now = self.now()
+        with self.db.tx() as c:
+            self._room(c, user_id, room_id)
+            row = c.execute(
+                "SELECT pinned_at FROM members WHERE room_id = ? AND user_id = ?",
+                (room_id, user_id),
+            ).fetchone()
+            pinned = row is None or row["pinned_at"] is None
+            c.execute(
+                "UPDATE members SET pinned_at = ? WHERE room_id = ? AND user_id = ?",
+                (now if pinned else None, room_id, user_id),
+            )
+        return pinned
+
+    def list_inbox(self, user_id: str) -> list[dict[str, Any]]:
+        """Permitted rooms for the homepage inbox with latest preview, pin state, and attention signals.
+
+        Default order: pinned rooms first, then latest activity (last message time, or room creation
+        time for empty rooms) descending.
+        Needs you = at least one of your own agents has fresh status 'needs_you' in the room,
+        OR there is an unread message from someone else that @mentions you.
+        """
+        now = self.now()
+        with self.db.read() as c:
+            user_row = c.execute("SELECT id, name FROM users WHERE id = ?", (user_id,)).fetchone()
+            aliases = user_mention_aliases(user_row["name"] if user_row else "")
+            rows = c.execute(
+                "SELECT r.*, m.role, m.pinned_at FROM rooms r JOIN members m ON m.room_id = r.id"
+                " WHERE m.user_id = ?",
+                (user_id,),
+            ).fetchall()
+            if not rows:
+                return []
+
+            room_ids = [r["id"] for r in rows]
+            placeholders = ",".join("?" for _ in room_ids)
+            cursor_rows = c.execute(
+                f"SELECT room_id, last_id FROM cursors WHERE reader = ? AND room_id IN ({placeholders})",
+                [f"u:{user_id}", *room_ids],
+            ).fetchall()
+            cursors = {rid: 0 for rid in room_ids}
+            for cr in cursor_rows:
+                cursors[cr["room_id"]] = int(cr["last_id"])
+
+            latest_map = messages.latest_by_room(c, room_ids)
+            mention_map = messages.unread_mentions_by_room(
+                c, cursors, user_id=user_id, aliases=aliases
+            )
+
+            agent_rows = c.execute(
+                "SELECT s.room_id, a.name AS agent_name, s.note, s.updated_at"
+                " FROM agent_status s"
+                " JOIN agents a ON a.id = s.agent_id"
+                " JOIN members m ON m.room_id = s.room_id AND m.user_id = ?"
+                " WHERE a.user_id = ? AND s.status = 'needs_you' AND s.updated_at > ?"
+                " ORDER BY s.updated_at DESC, a.name COLLATE NOCASE",
+                (user_id, user_id, now - STATUS_STALE_SECONDS),
+            ).fetchall()
+            agents_needing_you: dict[str, list[dict[str, str]]] = defaultdict(list)
+            for ar in agent_rows:
+                agents_needing_you[ar["room_id"]].append(
+                    {"agent": ar["agent_name"], "note": ar["note"] or ""}
+                )
+
+            out: list[dict[str, Any]] = []
+            for r in rows:
+                rid = r["id"]
+                created_at = int(r["created_at"])
+                latest = latest_map.get(rid)
+                unread = messages.count_from_others(c, rid, cursors[rid], user_id=user_id)
+                ny_agents = agents_needing_you.get(rid, [])
+                unread_mentions = mention_map.get(rid, 0)
+                needs_you = bool(ny_agents or unread_mentions > 0)
+
+                reasons: list[str] = []
+                if ny_agents:
+                    if len(ny_agents) == 1:
+                        reasons.append(f"{ny_agents[0]['agent']} needs you")
+                    else:
+                        reasons.append(f"{len(ny_agents)} agents need you")
+                if unread_mentions > 0:
+                    reasons.append("Mentioned you")
+
+                needs_you_note = next((a["note"] for a in ny_agents if a["note"]), "")
+                if ny_agents:
+                    needs_you_label = (
+                        f"{ny_agents[0]['agent']} needs you"
+                        if len(ny_agents) == 1
+                        else f"{len(ny_agents)} agents need you"
+                    )
+                elif unread_mentions > 0:
+                    needs_you_label = "Mentioned you"
+                else:
+                    needs_you_label = ""
+
+                last_msg: dict[str, Any] | None = None
+                if latest:
+                    last_msg = {
+                        "id": latest["id"],
+                        "author": author_label(latest),
+                        "author_short": short_message_author(latest, user_id),
+                        "kind": (
+                            "system"
+                            if latest["system"]
+                            else ("human" if latest["author_agent_id"] is None else "agent")
+                        ),
+                        "preview": message_preview_text(latest["body"]),
+                        "at": int(latest["created_at"]),
+                        "at_iso": iso(latest["created_at"]),
+                    }
+                    activity_at = int(latest["created_at"])
+                    last_msg_id = int(latest["id"])
+                else:
+                    activity_at = created_at
+                    last_msg_id = 0
+
+                out.append(
+                    {
+                        "id": rid,
+                        "name": r["name"],
+                        "notice": r["notice"],
+                        "paused": bool(r["paused"]),
+                        "paused_reason": r["paused_reason"],
+                        "retention_days": r["retention_days"],
+                        "project_key": r["project_key"],
+                        "role": r["role"],
+                        "created_at": created_at,
+                        "created_at_iso": iso(created_at),
+                        "pinned": r["pinned_at"] is not None,
+                        "pinned_at": int(r["pinned_at"]) if r["pinned_at"] is not None else None,
+                        "unread": unread,
+                        "last_message": last_msg,
+                        "activity_at": activity_at,
+                        "activity_at_iso": iso(activity_at),
+                        "last_message_id": last_msg_id,
+                        "needs_you": needs_you,
+                        "needs_you_agents": ny_agents,
+                        "unread_mentions": unread_mentions,
+                        "needs_you_reasons": reasons,
+                        "needs_you_label": needs_you_label,
+                        "needs_you_note": needs_you_note,
+                    }
+                )
+            return filter_and_sort_inbox(out)
 
     def members(self, user_id: str, room_id: str) -> list[dict[str, Any]]:
         with self.db.read() as c:
