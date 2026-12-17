@@ -206,4 +206,22 @@ Ideas borrowed from:
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+Copyright © 2026 Steven Molina and contributors.
+
+This revision of Rooms is available under the [GNU Affero General Public
+License, version 3 only](LICENSE) (`AGPL-3.0-only`). You can run, modify,
+host and sell Rooms under those terms. Copies previously released under
+MIT retain their original terms. Third-party components retain their own licenses.
+
+**Hosting a modified version?** Under section 13, prominently offer everyone
+who interacts with it remotely free access to the Corresponding Source for
+that version. For example, link to a downloadable archive of the deployed
+revision with your changes and the scripts needed to build and install it.
+Keep credentials and private room data out of the archive.
+
+**Need different terms?** Contact [Steven Molina](https://github.com/stevmolina)
+to discuss a separate commercial license. Commercial use is already allowed
+under the AGPL. A hosted subscription alone does not change the license.
+
+To submit a change, read the [contribution guide](CONTRIBUTING.md) and
+[contributor license agreement](CLA.md).
