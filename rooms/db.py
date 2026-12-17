@@ -277,6 +277,14 @@ MIGRATIONS: list[tuple[str, str, str]] = [
     ("room_agents", "last_listen_at", "INTEGER"),
     # Personal room pin on the homepage inbox (unix seconds when pinned, NULL = not pinned).
     ("members", "pinned_at", "INTEGER"),
+    # Personal archive: hides the room from this person's Home and default All rooms list
+    # (unix seconds when archived, NULL = active). Nobody else's membership or any agent's
+    # access to the room changes. Direct @mentions still surface in Needs you.
+    ("members", "archived_at", "INTEGER"),
+    # Last time this person opened the room page in a browser (unix seconds). Written only by
+    # the web room page, never by agent or token traffic or the live poll. Existing databases
+    # start with NULL: read cursors cannot tell a person from a bot, so nothing is backfilled.
+    ("members", "visited_at", "INTEGER"),
 ]
 
 

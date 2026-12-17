@@ -43,6 +43,7 @@ from .store import (
     RoomsError,
     filter_and_sort_inbox,
     invite_error_text,
+    iso,
     person_label,
     safe_next,
 )
@@ -557,6 +558,49 @@ border-radius:12px;padding:18px 20px;box-shadow:6px 6px 0 var(--ink)}
 .dash-connect{max-width:620px}
 .dash-connect .dash-x{position:absolute;top:18px;right:20px}
 .dash-connect .card{border:0;padding:0;margin:0}
+.home-tabs{display:flex;gap:6px;margin:0 0 16px;border-bottom:1.5px solid var(--line)}
+.home-tabs a{display:inline-flex;align-items:center;gap:6px;padding:9px 16px;margin-bottom:-1.5px;font-weight:700;
+font-size:.95rem;color:var(--muted);border:1.5px solid transparent;border-bottom:0;border-radius:10px 10px 0 0;text-decoration:none}
+.home-tabs a:hover{color:var(--ink);background:var(--soft);opacity:1}
+.home-tabs a:focus-visible{outline:2px solid var(--pkd);outline-offset:-2px}
+.home-tabs a[aria-current="page"]{color:var(--ink);background:var(--paper);border-color:var(--line);box-shadow:inset 0 3px 0 var(--pkd)}
+.home-tabs .ct{font-size:.76rem;font-weight:700;padding:0 6px;border-radius:99px;background:var(--soft);color:var(--muted)}
+#panel-home[hidden],#panel-all[hidden]{display:none}
+.home-search{display:flex;gap:8px;align-items:center;margin:0 0 6px}
+.home-search .inbox-search{flex:1 1 auto}
+.home-sec{margin:20px 0 0}
+.home-h{display:flex;align-items:center;gap:8px;margin:0 0 8px;font-size:.78rem;font-weight:800;letter-spacing:.09em;
+text-transform:uppercase;color:var(--muted)}
+.home-h .ct{font-size:.76rem;padding:0 7px;border-radius:99px;background:var(--pk);color:#111;letter-spacing:0}
+#home-needs .home-h{color:var(--ink)}
+.home-hint{margin:-2px 0 8px;font-size:.84rem;color:var(--muted)}
+.home-list .inbox-preview.needs-line{display:block;white-space:normal;overflow:visible;-webkit-line-clamp:unset}
+.home-list .inbox-preview.needs-line+.needs-line{margin-top:1px}
+#home-needs .home-list{border-color:var(--ink);box-shadow:4px 4px 0 var(--pkd)}
+.home-empty,.home-clear{background:var(--paper);border:1.5px dashed var(--line);border-radius:12px;padding:14px 16px;
+color:var(--muted);font-size:.92rem;line-height:1.5}
+.home-clear .hw{display:inline;font-size:1.2rem;color:var(--ink);margin-right:8px}
+.home-more,.home-foot a{font-size:.88rem;font-weight:600}
+.home-more{display:inline-block;margin:8px 2px 0}
+.home-foot{margin:22px 2px 0;font-size:.88rem;color:var(--muted)}
+.home-sessions{margin:20px 0 0;border:1.5px solid var(--line);border-radius:12px;background:var(--paper)}
+.home-sessions>summary{cursor:pointer;padding:11px 14px;font-weight:700;font-size:.9rem;list-style:none;border-radius:12px}
+.home-sessions>summary::-webkit-details-marker{display:none}
+.home-sessions>summary::before{content:"▸";display:inline-block;margin-right:8px;transition:transform .12s}
+.home-sessions[open]>summary::before{transform:rotate(90deg)}
+.home-sessions>summary:focus-visible{outline:2px solid var(--pkd);outline-offset:1px}
+.home-sessions .home-hint{margin:0 14px 8px}
+.home-sessions .home-list{border:0;border-top:1px solid var(--line);border-radius:0 0 12px 12px;box-shadow:none}
+.badge.quiet{background:var(--soft);color:var(--muted);border:1px solid var(--line)}
+.inbox-row.is-archived .inbox-name{color:var(--muted)}
+.inbox-act-form{display:flex;align-items:center;padding:0 10px 0 0;flex:none}
+.inbox-act{padding:4px 10px;min-height:32px;font-size:.8rem;font-weight:600;border:1.5px solid transparent;border-radius:8px;
+background:transparent;color:var(--muted);cursor:pointer;opacity:0;transition:opacity .12s}
+.inbox-row:hover .inbox-act,.inbox-act:focus-visible,.inbox-row.is-archived .inbox-act{opacity:1}
+.inbox-act:hover{background:var(--paper);border-color:var(--ink);color:var(--ink)}
+.inbox-act:focus-visible{outline:2px solid var(--pkd);outline-offset:1px}
+.inbox-items[data-view="grid"] .inbox-act-form{position:absolute;top:12px;right:52px;z-index:2;padding:0}
+@media (hover:none){.inbox-act{opacity:.85}}
 @media (hover:none){.inbox-pin{opacity:.8}}
 @media (prefers-color-scheme: dark){
 .inbox-row.is-pinned .inbox-pin{background:#524414;color:#ffe58f;border-color:#ffe58f}
@@ -581,6 +625,10 @@ body.dash .top{padding:10px 16px 2px;flex-wrap:nowrap}
 .inbox-pill{min-height:38px;flex:none}
 .inbox-items[data-view="list"] .inbox-pin-form{padding:0 0 0 4px}
 .inbox-pin{width:44px;height:44px}
+.inbox-act-form{padding:0 8px 0 0}
+.inbox-act{min-height:44px;min-width:44px;opacity:.9}
+.home-tabs a{min-height:44px}
+.home-search .inbox-search input{height:44px}
 .inbox-items[data-view="list"] .inbox-link{flex-direction:column;align-items:stretch;gap:6px;padding:11px 12px 11px 4px}
 .inbox-items[data-view="list"] .inbox-top{flex-wrap:wrap;gap:4px 6px}
 .inbox-items[data-view="list"] .inbox-name{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;
@@ -589,6 +637,33 @@ body.dash .top{padding:10px 16px 2px;flex-wrap:nowrap}
 .inbox-items[data-view="grid"]{grid-template-columns:minmax(0,1fr);gap:14px}
 .inbox-items[data-view="grid"] .inbox-link{min-height:0}
 .inbox-items[data-view="grid"] .inbox-pin-form{top:6px;right:6px}}
+"""
+
+HOME_JS = """
+(function () {
+  var home = document.getElementById('panel-home');
+  var all = document.getElementById('panel-all');
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.home-tabs a[data-tab]'));
+  if (!home || !all || !tabs.length) return;
+  function show(which, push) {
+    home.hidden = which !== 'home';
+    all.hidden = which !== 'all';
+    tabs.forEach(function (t) {
+      if (t.getAttribute('data-tab') === which) t.setAttribute('aria-current', 'page');
+      else t.removeAttribute('aria-current');
+    });
+    if (push && window.history && history.replaceState) {
+      history.replaceState(null, '', which === 'home' ? '/rooms' : '/rooms?tab=all');
+    }
+  }
+  tabs.forEach(function (t) {
+    t.addEventListener('click', function (ev) {
+      if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button) return;
+      ev.preventDefault();
+      show(t.getAttribute('data-tab'), true);
+    });
+  });
+})();
 """
 
 ARROW = (
@@ -657,7 +732,11 @@ document.documentElement.classList.add('js');
   function nameOf(el) { return (el.getAttribute('data-name') || '').toLowerCase(); }
   function idOf(el) { return el.getAttribute('data-room') || ''; }
 
-  function matchesFilter(el, f) {
+  function matchesFilter(el, f, needle) {
+    var archived = flag(el, 'data-archived');
+    if (f === 'archived') return archived;
+    // Archived rooms stay out of the list unless searched for, or they need you.
+    if (archived && !needle && !(f === 'needs_you' && flag(el, 'data-needs-you'))) return false;
     if (f === 'unread') return num(el, 'data-unread') > 0;
     if (f === 'needs_you') return flag(el, 'data-needs-you');
     if (f === 'pinned') return flag(el, 'data-pinned');
@@ -695,10 +774,12 @@ document.documentElement.classList.add('js');
   }
 
   function updateCounts() {
-    var totals = {all: rows.length, unread: 0, needs_you: 0, pinned: 0, paused: 0};
+    var totals = {all: 0, unread: 0, needs_you: 0, pinned: 0, paused: 0, archived: 0};
     rows.forEach(function (r) {
-      if (num(r, 'data-unread') > 0) totals.unread++;
       if (flag(r, 'data-needs-you')) totals.needs_you++;
+      if (flag(r, 'data-archived')) { totals.archived++; return; }
+      totals.all++;
+      if (num(r, 'data-unread') > 0) totals.unread++;
       if (flag(r, 'data-pinned')) totals.pinned++;
       if (flag(r, 'data-paused')) totals.paused++;
     });
@@ -715,6 +796,7 @@ document.documentElement.classList.add('js');
   function syncUrl() {
     if (!window.history || !history.replaceState) return;
     var p = new URLSearchParams();
+    p.set('tab', 'all');
     if (state.filter !== 'all') p.set('filter', state.filter);
     if (state.sort !== 'recent') p.set('sort', state.sort);
     if (state.q.trim()) p.set('q', state.q.trim());
@@ -723,13 +805,14 @@ document.documentElement.classList.add('js');
     var target = location.pathname + (qs ? '?' + qs : '') + location.hash;
     history.replaceState(null, '', target);
     rows.forEach(function (r) {
-      var nextInput = r.querySelector('input[name="next"]');
-      if (nextInput) nextInput.value = location.pathname + (qs ? '?' + qs : '');
+      Array.prototype.forEach.call(r.querySelectorAll('input[name="next"]'), function (nextInput) {
+        nextInput.value = location.pathname + '?' + qs;
+      });
     });
   }
 
   function emptyMessage(needle) {
-    var labels = {all: '', unread: 'unread', needs_you: 'needs-you', pinned: 'pinned', paused: 'paused'};
+    var labels = {all: '', unread: 'unread', needs_you: 'needs-you', pinned: 'pinned', paused: 'paused', archived: 'archived'};
     if (needle && state.filter !== 'all') {
       return {
         title: 'no matching rooms',
@@ -754,6 +837,12 @@ document.documentElement.classList.add('js');
     if (state.filter === 'paused') {
       return {title: 'no paused rooms', text: 'All of your rooms are active right now.'};
     }
+    if (state.filter === 'archived') {
+      return {
+        title: 'nothing archived',
+        text: 'Archive rooms you are done with. They leave Home and this list, and you can restore them here.'
+      };
+    }
     return {title: 'nothing here yet', text: 'No rooms yet. Create one, or open an invite link someone sent you.'};
   }
 
@@ -772,17 +861,18 @@ document.documentElement.classList.add('js');
     var needle = state.q.trim().toLowerCase();
     var shown = 0;
     rows.forEach(function (r) {
-      var ok = matchesFilter(r, state.filter) && (!needle || nameOf(r).indexOf(needle) !== -1);
+      var ok = matchesFilter(r, state.filter, needle) && (!needle || nameOf(r).indexOf(needle) !== -1);
       r.hidden = !ok;
       if (ok) shown++;
       list.appendChild(r);
     });
     updateCounts();
     if (countEl) {
+      var live = rows.filter(function (r) { return !flag(r, 'data-archived'); }).length;
       if (!rows.length) {
         countEl.textContent = '';
       } else if (state.filter === 'all' && !needle) {
-        countEl.textContent = String(rows.length);
+        countEl.textContent = String(live);
       } else {
         countEl.textContent = shown + ' of ' + rows.length;
       }
@@ -1488,6 +1578,52 @@ def day_label(d: datetime, today: datetime) -> str:
     return d.strftime("%a %b %-d")
 
 
+def archive_form(r: dict[str, Any], next_url: str, csrf: str) -> str:
+    """Personal archive (or restore) button for one inbox row. Plain POST, works without JS."""
+    to_archive = not r["archived"]
+    label = "Archive" if to_archive else "Restore"
+    return (
+        f'<form method="post" action="/r/{quote(r["id"])}/archive" class="inbox-act-form">{csrf}'
+        f'<input type="hidden" name="next" value="{escape(next_url)}">'
+        f'<input type="hidden" name="archived" value="{"1" if to_archive else "0"}">'
+        f'<button type="submit" class="inbox-act" aria-label="{label} {escape(r["name"])}"'
+        f' title="{label} room (only for you)">{label}</button></form>'
+    )
+
+
+_BOT_AGENT_RE = re.compile(
+    r"bot/|\bbot\b|(?:google|bing|yandex|baidu|slack|twitter|discord|telegram|whatsapp|linkedin|"
+    r"facebook|apple)bot|crawl|spider|slurp|curl/|wget/|httpx|requests/|aiohttp|urllib|go-http|node-fetch|axios|"
+    r"headless|phantomjs|preview|monitor|uptime|python|java/|okhttp|scrapy|libwww|postman",
+    re.I,
+)
+
+
+def is_human_navigation(request: Request) -> bool:
+    """True when a room page load looks like a person opening it in a browser.
+
+    Only these loads count as a visit for Home > Recent. Link-preview fetchers, prefetches,
+    scripts and other non-navigation requests do not. Browsers that send no Sec-Fetch headers
+    still count, so an older browser is never wrongly ignored."""
+    h = request.headers
+    if request.method != "GET":
+        return False
+    if (h.get("sec-purpose") or h.get("purpose") or h.get("x-purpose") or "").lower().startswith(
+        ("prefetch", "preview")
+    ):
+        return False
+    if h.get("x-moz", "").lower() == "prefetch":
+        return False
+    mode = (h.get("sec-fetch-mode") or "navigate").lower()
+    dest = (h.get("sec-fetch-dest") or "document").lower()
+    if mode != "navigate" or dest not in ("document", "iframe", "frame"):
+        return False
+    ua = h.get("user-agent") or ""
+    if _BOT_AGENT_RE.search(ua):
+        return False
+    return True
+
+
 def rel_time(ts: int, now: int) -> str:
     """Compact relative timestamp for inbox rows: 'now', '5m', '3h', '2d', or 'Dec 10'."""
     diff = max(0, int(now) - int(ts))
@@ -1767,6 +1903,176 @@ def register_web(mcp: FastMCP, app: App) -> None:
     async def home(request: Request) -> Response:
         return landing(request)
 
+    def render_home(home: dict[str, Any], now: int, csrf: str) -> str:
+        """The personal Home panel: Needs you, Favorites, Recent, collapsed agent sessions."""
+
+        def row(r: dict[str, Any], kind: str) -> str:
+            rid = quote(r["id"])
+            cls = ["home-row", "inbox-row"]
+            if r["unread"]:
+                cls.append("is-unread")
+            if r["pinned"]:
+                cls.append("is-pinned")
+            if r["archived"]:
+                cls.append("is-archived")
+            tags: list[str] = []
+            if kind == "needs":
+                tags.append('<span class="badge needs">Needs you</span>')
+            if r["archived"]:
+                tags.append('<span class="badge quiet">archived</span>')
+            if r["is_session"]:
+                tags.append('<span class="badge quiet">agent session</span>')
+            if r["paused"]:
+                tags.append('<span class="badge warn">paused</span>')
+            tags_html = f'<span class="inbox-tags">{"".join(tags)}</span>' if tags else ""
+            if kind == "needs":
+                lines: list[str] = []
+                mention = r["latest_mention"]
+                if mention:
+                    more = f" (+{r['unread_mentions'] - 1} more)" if r["unread_mentions"] > 1 else ""
+                    lines.append(
+                        f'<span class="inbox-author">{e(mention["author_short"])}</span> mentioned you: '
+                        f'{e(mention["preview"])}{e(more)}'
+                    )
+                for a in r["needs_you_agents"][:2]:
+                    note = f': {e(a["note"])}' if a["note"] else ""
+                    lines.append(f'<span class="inbox-author">{e(a["agent"])}</span> needs you{note}')
+                preview_html = "".join(f'<div class="inbox-preview needs-line">{x}</div>' for x in lines)
+                at = r["needs_you_at"] or r["activity_at"]
+            else:
+                last = r["last_message"]
+                if last:
+                    inner = f'<span class="inbox-author">{e(last["author_short"])}:</span> {e(last["preview"])}'
+                else:
+                    inner = '<span class="inbox-empty-preview">No messages yet</span>'
+                preview_html = f'<div class="inbox-preview">{inner}</div>'
+                at = r["activity_at"]
+            new_html = f'<span class="badge">{r["unread"]} new</span>' if r["unread"] else ""
+            pin_action = "Unpin" if r["pinned"] else "Pin"
+            return (
+                f'<li class="{" ".join(cls)}" data-room="{e(r["id"])}" data-kind="{kind}">'
+                f'<form method="post" action="/r/{rid}/pin" class="inbox-pin-form">{csrf}'
+                '<input type="hidden" name="next" value="/rooms">'
+                f'<button type="submit" class="inbox-pin" aria-pressed="{"true" if r["pinned"] else "false"}"'
+                f' aria-label="{pin_action} {e(r["name"])}" title="{pin_action} room">{PIN_ICON}</button></form>'
+                f'<a class="inbox-link" href="/r/{rid}"><div class="inbox-main"><div class="inbox-top">'
+                f'<span class="inbox-name" title="{e(r["name"])}">{e(r["name"])}</span>{tags_html}</div>'
+                f'{preview_html}</div><div class="inbox-side">'
+                f'<time class="inbox-time" datetime="{e(iso(at))}" title="{e(when(at))}">{e(rel_time(at, now))}</time>'
+                f'<span class="inbox-badges">{new_html}</span>'
+                f'<span class="inbox-arrow" aria-hidden="true">{ARROW}</span></div></a>'
+                + archive_form(r, "/rooms", csrf)
+                + "</li>"
+            )
+
+        def section(key: str, title: str, count: int | None, body_html: str, hint: str = "") -> str:
+            ct = f'<span class="ct">{count}</span>' if count else ""
+            sub = f'<p class="home-hint">{e(hint)}</p>' if hint else ""
+            return (
+                f'<section class="home-sec" id="home-{key}" aria-labelledby="home-{key}-h">'
+                f'<h2 class="home-h" id="home-{key}-h">{e(title)}{ct}</h2>{sub}{body_html}</section>'
+            )
+
+        def lst(rows: list[str]) -> str:
+            return f'<ul class="inbox-items home-list" data-view="list">{"".join(rows)}</ul>'
+
+        parts: list[str] = [
+            '<form method="get" action="/rooms" class="home-search" role="search">'
+            '<input type="hidden" name="tab" value="all">'
+            f'<div class="inbox-search">{SEARCH_ICON}'
+            '<input type="search" name="q" maxlength="80" placeholder="Search all rooms, archived too…"'
+            ' autocomplete="off" aria-label="Search all rooms"></div>'
+            '<button type="submit" class="ghost sm">Search</button></form>'
+        ]
+
+        needs = home["needs_you"]
+        if needs:
+            parts.append(
+                section(
+                    "needs",
+                    "Needs you",
+                    len(needs),
+                    lst([row(r, "needs") for r in needs]),
+                    "Unread @mentions of you and agents waiting on you, from every room, archived or not.",
+                )
+            )
+        else:
+            parts.append(
+                '<section class="home-sec" id="home-needs" aria-labelledby="home-needs-h">'
+                '<h2 class="home-h" id="home-needs-h">Needs you</h2>'
+                '<div class="home-clear" role="status"><span class="hw">All clear</span>'
+                "Nobody is waiting on you right now.</div></section>"
+            )
+
+        favs = home["favorites"]
+        if favs:
+            more = home["more_favorites"]
+            more_html = (
+                f'<a class="home-more" href="/rooms?tab=all&amp;filter=pinned">{more} more pinned room'
+                f'{"s" if more != 1 else ""} in All rooms</a>'
+                if more
+                else ""
+            )
+            parts.append(section("favorites", "Favorites", len(favs), lst([row(r, "fav") for r in favs]) + more_html))
+        else:
+            parts.append(
+                section(
+                    "favorites",
+                    "Favorites",
+                    None,
+                    '<div class="home-empty">Pin the rooms you use every day with the pin icon and they stay here.</div>',
+                )
+            )
+
+        recent = home["recent"]
+        if recent:
+            parts.append(
+                section(
+                    "recent",
+                    "Recent",
+                    len(recent),
+                    lst([row(r, "recent") for r in recent]),
+                    "Rooms you opened yourself, newest first.",
+                )
+            )
+        elif not home["has_visit_history"]:
+            parts.append(
+                section(
+                    "recent",
+                    "Recent",
+                    None,
+                    '<div class="home-empty">Rooms you open will show up here. We only count rooms you open '
+                    "yourself, so this starts empty and fills in as you go. Your older read history is not "
+                    "used, because it cannot tell you from an agent.</div>",
+                )
+            )
+        else:
+            parts.append(
+                section(
+                    "recent",
+                    "Recent",
+                    None,
+                    '<div class="home-empty">Nothing else recent. The rooms you opened lately are shown above '
+                    "or archived.</div>",
+                )
+            )
+
+        sessions = home["sessions"]
+        if sessions:
+            s_needs = sum(1 for r in sessions if r["unread"])
+            summary = f"Agent sessions · {len(sessions)}" + (f" · {s_needs} with new messages" if s_needs else "")
+            parts.append(
+                '<details class="home-sessions" id="home-sessions"><summary>'
+                f'{e(summary)}</summary><p class="home-hint">Temporary rooms agents open for a coding session. '
+                f'Hidden from Home to keep it short.</p>{lst([row(r, "session") for r in sessions])}</details>'
+            )
+
+        foot = [f'<a href="/rooms?tab=all">Browse all {home["total"] - home["archived_count"]} rooms</a>']
+        if home["archived_count"]:
+            foot.append(f'<a href="/rooms?tab=all&amp;filter=archived">{home["archived_count"]} archived</a>')
+        parts.append(f'<p class="home-foot">{" · ".join(foot)}</p>')
+        return "".join(parts)
+
     @route("/rooms", ["GET"])
     async def rooms_list(request: Request) -> Response:
         se = sess(request)
@@ -1786,14 +2092,22 @@ def register_web(mcp: FastMCP, app: App) -> None:
         q = (qp.get("q") or "").strip()[:80]
 
         all_rooms = store.list_inbox(user["id"])
+        live_rooms = [r for r in all_rooms if not r["archived"]]  # archive is personal
         counts = {
-            "all": len(all_rooms),
-            "unread": sum(1 for r in all_rooms if r["unread"]),
-            "needs_you": sum(1 for r in all_rooms if r["needs_you"]),
-            "pinned": sum(1 for r in all_rooms if r["pinned"]),
-            "paused": sum(1 for r in all_rooms if r["paused"]),
+            "all": len(live_rooms),
+            "unread": sum(1 for r in live_rooms if r["unread"]),
+            "needs_you": sum(1 for r in all_rooms if r["needs_you"]),  # an archive never hides a mention
+            "pinned": sum(1 for r in live_rooms if r["pinned"]),
+            "paused": sum(1 for r in live_rooms if r["paused"]),
+            "archived": len(all_rooms) - len(live_rooms),
         }
-        ordered = filter_and_sort_inbox(all_rooms, flt="all", sort=active_sort, q="")
+        tab = qp.get("tab") or ""
+        if tab not in ("home", "all"):
+            tab = "all" if any(k in qp for k in ("filter", "sort", "q", "view")) else "home"
+        if not all_rooms:
+            tab = "all"
+        home = store.home_view(user["id"]) if all_rooms else None
+        ordered = filter_and_sort_inbox(all_rooms, flt="all", sort=active_sort, q="", include_archived=True)
         visible_ids = {
             r["id"] for r in filter_and_sort_inbox(all_rooms, flt=active_filter, sort=active_sort, q=q)
         }
@@ -1807,7 +2121,7 @@ def register_web(mcp: FastMCP, app: App) -> None:
             query: str = q,
             vw: str = active_view,
         ) -> str:
-            params: dict[str, str] = {}
+            params: dict[str, str] = {"tab": "all"}
             if flt != "all":
                 params["filter"] = flt
             if srt != "recent":
@@ -1828,6 +2142,8 @@ def register_web(mcp: FastMCP, app: App) -> None:
                 cls.append("is-unread")
             if r["pinned"]:
                 cls.append("is-pinned")
+            if r["archived"]:
+                cls.append("is-archived")
             tags_parts: list[str] = []
             if r["needs_you"]:
                 reason_tip = " · ".join(r["needs_you_reasons"])
@@ -1838,6 +2154,10 @@ def register_web(mcp: FastMCP, app: App) -> None:
                 )
             if r["paused"]:
                 tags_parts.append('<span class="badge warn">paused</span>')
+            if r["archived"]:
+                tags_parts.append('<span class="badge quiet">archived</span>')
+            if r["is_session"]:
+                tags_parts.append('<span class="badge quiet">agent session</span>')
             tags_html = f'<span class="inbox-tags">{"".join(tags_parts)}</span>' if tags_parts else ""
 
             last = r["last_message"]
@@ -1866,6 +2186,7 @@ def register_web(mcp: FastMCP, app: App) -> None:
                 f' data-needs-you="{"1" if r["needs_you"] else "0"}"'
                 f' data-pinned="{"1" if r["pinned"] else "0"}"'
                 f' data-paused="{"1" if r["paused"] else "0"}"'
+                f' data-archived="{"1" if r["archived"] else "0"}"'
                 f' data-activity="{r["activity_at"]}"'
                 f' data-created="{r["created_at"]}"'
                 f' data-last-id="{r["last_message_id"]}"'
@@ -1885,7 +2206,9 @@ def register_web(mcp: FastMCP, app: App) -> None:
                 f' data-empty="{empty_flag}">{e(rel_time(r["activity_at"], now))}</time>'
                 f'<span class="inbox-badges">{unread_html}</span>'
                 f'<span class="inbox-arrow" aria-hidden="true">{ARROW}</span>'
-                "</div></a></li>"
+                "</div></a>"
+                + archive_form(r, current_url, csrf)
+                + "</li>"
             )
 
         filter_defs = [
@@ -1898,7 +2221,10 @@ def register_web(mcp: FastMCP, app: App) -> None:
             ),
             ("pinned", "Pinned", "Rooms you pinned"),
             ("paused", "Paused", "Paused rooms"),
+            ("archived", "Archived", "Rooms you archived (only you see this)"),
         ]
+        if not counts["archived"] and active_filter != "archived":
+            filter_defs = [d for d in filter_defs if d[0] != "archived"]
         pills_html = "".join(
             f'<a class="inbox-pill{" active" if key == active_filter else ""}"'
             f' href="{e(inbox_url(flt=key))}" data-filter="{key}"'
@@ -1923,7 +2249,7 @@ def register_web(mcp: FastMCP, app: App) -> None:
         if not all_rooms:
             count_text = ""
         elif active_filter == "all" and not q:
-            count_text = str(len(all_rooms))
+            count_text = str(len(live_rooms))
         else:
             count_text = f"{shown_count} of {len(all_rooms)}"
 
@@ -1948,6 +2274,12 @@ def register_web(mcp: FastMCP, app: App) -> None:
         elif active_filter == "paused":
             empty_title = "no paused rooms"
             empty_msg = "All of your rooms are active right now."
+        elif active_filter == "archived":
+            empty_title = "nothing archived"
+            empty_msg = "Archive rooms you are done with. They leave Home and this list, and you can restore them here."
+        elif not live_rooms:
+            empty_title = "everything is archived"
+            empty_msg = "Every room is archived. Open Archived to restore the ones you want back."
         else:
             empty_title = "nothing here yet"
             empty_msg = "No rooms yet. Create one, or open an invite link someone sent you."
@@ -2013,21 +2345,35 @@ def register_web(mcp: FastMCP, app: App) -> None:
             '<a class="dash-scrim" href="#" aria-label="Close"></a><div class="dash-box dash-connect">'
             '<a class="dash-x" href="#">Close</a>' + install_lines() + "</div></div>"
         )
+        home_html = render_home(home, now, csrf) if home else ""
+        tabs_html = (
+            '<nav class="home-tabs" aria-label="Rooms view">'
+            f'<a href="/rooms" id="tab-home" data-tab="home"{" aria-current=\"page\"" if tab == "home" else ""}>Home</a>'
+            f'<a href="/rooms?tab=all" id="tab-all" data-tab="all"{" aria-current=\"page\"" if tab == "all" else ""}>'
+            f'All rooms<span class="ct">{counts["all"]}</span></a></nav>'
+            if all_rooms
+            else ""
+        )
         body = (
             '<div class="dash-head"><div class="dash-head-title">'
             '<span class="hw">you, your friends, your agents</span>'
             f'<h1>Your rooms<span class="dash-count" id="inbox-count">{e(count_text)}</span></h1></div>'
             '<a class="dash-create-btn" href="#new-room"><span class="pl" aria-hidden="true">+</span>New room</a>'
             "</div>"
+            + tabs_html
+            + (f'<section id="panel-home" aria-label="Home"{"" if tab == "home" else " hidden"}>{home_html}</section>' if home else "")
+            + f'<section id="panel-all" aria-label="All rooms"{"" if tab == "all" else " hidden"}>'
             + (toolbar if all_rooms else "")
             + f'<ul class="inbox-items" id="inbox-items" data-view="{e(active_view)}"'
             f' data-active-filter="{e(active_filter)}" data-active-sort="{e(active_sort)}"'
             + ("" if shown_count > 0 else " hidden")
             + f'>{"".join(items_html)}</ul>'
             + empty_box
+            + "</section>"
             + new_room
             + connect
             + f'<script nonce="{request.state.nonce}">{INBOX_JS}</script>'
+            + f'<script nonce="{request.state.nonce}">{HOME_JS}</script>'
         )
         name = str(user["name"] or "")
         user_initials = "".join(w[0] for w in name.split()[:2]).upper() or "?"
@@ -2059,6 +2405,21 @@ def register_web(mcp: FastMCP, app: App) -> None:
         accept = (request.headers.get("accept") or "").lower()
         if "application/json" in accept:
             return JSONResponse({"room_id": room_id, "pinned": pinned})
+        return redirect(safe_next(str(f.get("next") or "/rooms")))
+
+    @route("/r/{room_id}/archive", ["POST"], post=True)
+    async def room_archive(request: Request) -> Response:
+        f = form(request)
+        uid = sess(request)["user"]["id"]
+        room_id = request.path_params["room_id"]
+        raw = f.get("archived")
+        if raw is None or str(raw).strip() == "":
+            archived = store.toggle_room_archive(uid, room_id)
+        else:
+            archived = store.set_room_archive(uid, room_id, str(raw).strip().lower() in ("1", "true", "yes"))
+        accept = (request.headers.get("accept") or "").lower()
+        if "application/json" in accept:
+            return JSONResponse({"room_id": room_id, "archived": archived})
         return redirect(safe_next(str(f.get("next") or "/rooms")))
 
     # ---- sign in -----------------------------------------------------
@@ -2478,9 +2839,14 @@ def register_web(mcp: FastMCP, app: App) -> None:
 
     @route("/r/{room_id}", ["GET"])
     async def room_page(request: Request) -> Response:
-        if not sess(request):
+        se = sess(request)
+        if not se:
             return need_login(request)
-        return render_room(request, request.path_params["room_id"])
+        room_id = request.path_params["room_id"]
+        response = render_room(request, room_id)
+        if is_human_navigation(request):  # only after the room loaded: non-members get a 404 above
+            store.record_visit(se["user"]["id"], room_id)
+        return response
 
     @route("/r/{room_id}/poll", ["GET"])
     async def room_poll(request: Request) -> Response:

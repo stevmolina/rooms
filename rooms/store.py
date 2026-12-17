@@ -86,7 +86,7 @@ DEFAULT_LIMITS: dict[str, tuple[int, int]] = {
 STATUSES = ("working", "done", "needs_you")
 STATUS_NOTE_MAX = 140
 STATUS_STALE_SECONDS = 6 * 3600
-INBOX_FILTERS = ("all", "unread", "needs_you", "pinned", "paused")
+INBOX_FILTERS = ("all", "unread", "needs_you", "pinned", "paused", "archived")
 INBOX_SORTS = ("recent", "created", "name", "unread")
 INBOX_VIEWS = ("list", "grid")
 PREVIEW_MAX = 140
@@ -302,20 +302,101 @@ def short_message_author(m: dict[str, Any], user_id: str) -> str:
     return str(m["user_name"] or "Someone")
 
 
+# Rooms the T3 coding tool opens per session: "t3-" + 8 hex + "-" + 16 hex. Only a project room
+# (the check-in room an agent creates, whose key is its own name) with exactly this name counts,
+# so a person's hand-made room that merely looks similar is never collapsed.
+_SESSION_ROOM_RE = re.compile(r"t3-[0-9a-f]{8}-[0-9a-f]{16}")
+
+HOME_RECENT_LIMIT = 8
+HOME_FAVORITES_LIMIT = 5
+
+
+def is_agent_session_room(name: str | None, project_key: str | None) -> bool:
+    """A temporary agent session room (project room named t3-<8 hex>-<16 hex>)."""
+    return bool(
+        project_key
+        and name
+        and project_key == name
+        and _SESSION_ROOM_RE.fullmatch(name)
+    )
+
+
+def build_home(
+    rooms: list[dict[str, Any]],
+    *,
+    recent_limit: int = HOME_RECENT_LIMIT,
+    favorites_limit: int = HOME_FAVORITES_LIMIT,
+) -> dict[str, Any]:
+    """Personal Home from `list_inbox` rows. Every room appears at most once, in the first
+    section that claims it: Needs you, then Favorites, then Recent.
+
+    - Needs you: any room with an unread @mention of the person or an agent waiting on them,
+      archived and agent-session rooms included. Never capped.
+    - Favorites: the person's pins (not archived, not needing them), up to `favorites_limit`;
+      the rest are counted in `more_favorites`.
+    - Recent: the last `recent_limit` rooms the person opened in a browser (not archived, not
+      an agent session), minus rooms already shown above.
+    - Sessions: remaining agent-session rooms, collapsed (not archived, not shown above).
+    """
+    needs = [r for r in rooms if r["needs_you"]]
+    needs.sort(key=lambda r: (-r["needs_you_at"], -r["activity_at"], r["name"].casefold(), r["id"]))
+    shown = {r["id"] for r in needs}
+
+    pins = [r for r in rooms if r["pinned"] and not r["archived"] and r["id"] not in shown]
+    pins.sort(key=lambda r: (-int(r["pinned_at"] or 0), r["name"].casefold(), r["id"]))
+    favorites = pins[:favorites_limit]
+    shown.update(r["id"] for r in favorites)
+
+    visited = [
+        r
+        for r in rooms
+        if r["visited_at"] is not None and not r["archived"] and not r["is_session"]
+    ]
+    visited.sort(key=lambda r: (-int(r["visited_at"]), r["name"].casefold(), r["id"]))
+    recent = [r for r in visited[:recent_limit] if r["id"] not in shown]
+    shown.update(r["id"] for r in recent)
+
+    sessions = [
+        r for r in rooms if r["is_session"] and not r["archived"] and r["id"] not in shown
+    ]
+    sessions.sort(key=lambda r: (-r["activity_at"], -r["last_message_id"], r["id"]))
+    return {
+        "needs_you": needs,
+        "favorites": favorites,
+        "more_favorites": len(pins) - len(favorites),
+        "recent": recent,
+        "sessions": sessions,
+        "archived_count": sum(1 for r in rooms if r["archived"]),
+        "has_visit_history": any(r["visited_at"] is not None for r in rooms),
+        "total": len(rooms),
+    }
+
+
 def filter_and_sort_inbox(
     rooms: list[dict[str, Any]],
     *,
     flt: str = "all",
     sort: str = "recent",
     q: str = "",
+    include_archived: bool = False,
 ) -> list[dict[str, Any]]:
-    """Apply filter tab, room-name search, and sort order (pinned rooms stay on top)."""
+    """Apply filter tab, room-name search, and sort order (pinned rooms stay on top).
+
+    Archived rooms (a personal setting) are left out unless `include_archived`, the Archived
+    filter is on, a search is typed (so an archived room can still be found), or the Needs you
+    filter is on and the room needs the person (an @mention is never hidden by an archive)."""
     active_filter = flt if flt in INBOX_FILTERS else "all"
     active_sort = sort if sort in INBOX_SORTS else "recent"
     needle = (q or "").strip().lower()
 
     out: list[dict[str, Any]] = []
     for r in rooms:
+        archived = bool(r.get("archived"))
+        if active_filter == "archived":
+            if not archived:
+                continue
+        elif archived and not (include_archived or needle or (active_filter == "needs_you")):
+            continue
         if active_filter == "unread" and not r["unread"]:
             continue
         if active_filter == "needs_you" and not r["needs_you"]:
@@ -905,6 +986,42 @@ class Store:
             )
         return pinned
 
+    def set_room_archive(self, user_id: str, room_id: str, archived: bool) -> bool:
+        """Archive or restore a room for this user only. Nothing else changes: other members,
+        agent access and the room's messages are untouched. Non-members get NotFound."""
+        now = self.now()
+        with self.db.tx() as c:
+            self._room(c, user_id, room_id)
+            c.execute(
+                "UPDATE members SET archived_at = ? WHERE room_id = ? AND user_id = ?",
+                (now if archived else None, room_id, user_id),
+            )
+        return bool(archived)
+
+    def toggle_room_archive(self, user_id: str, room_id: str) -> bool:
+        with self.db.tx() as c:
+            self._room(c, user_id, room_id)
+            row = c.execute(
+                "SELECT archived_at FROM members WHERE room_id = ? AND user_id = ?",
+                (room_id, user_id),
+            ).fetchone()
+            archived = row is None or row["archived_at"] is None
+            c.execute(
+                "UPDATE members SET archived_at = ? WHERE room_id = ? AND user_id = ?",
+                (self.now() if archived else None, room_id, user_id),
+            )
+        return archived
+
+    def record_visit(self, user_id: str, room_id: str) -> bool:
+        """Remember that this person opened the room page in a browser. Only the web room page
+        calls this: agent and token traffic, read cursors and the live poll never do."""
+        with self.db.tx() as c:
+            cur = c.execute(
+                "UPDATE members SET visited_at = ? WHERE room_id = ? AND user_id = ?",
+                (self.now(), room_id, user_id),
+            )
+            return bool(cur.rowcount)
+
     def list_inbox(self, user_id: str) -> list[dict[str, Any]]:
         """Permitted rooms for the homepage inbox with latest preview, pin state, and attention signals.
 
@@ -918,8 +1035,8 @@ class Store:
             user_row = c.execute("SELECT id, name FROM users WHERE id = ?", (user_id,)).fetchone()
             aliases = user_mention_aliases(user_row["name"] if user_row else "")
             rows = c.execute(
-                "SELECT r.*, m.role, m.pinned_at FROM rooms r JOIN members m ON m.room_id = r.id"
-                " WHERE m.user_id = ?",
+                "SELECT r.*, m.role, m.pinned_at, m.archived_at, m.visited_at FROM rooms r"
+                " JOIN members m ON m.room_id = r.id WHERE m.user_id = ?",
                 (user_id,),
             ).fetchall()
             if not rows:
@@ -936,7 +1053,7 @@ class Store:
                 cursors[cr["room_id"]] = int(cr["last_id"])
 
             latest_map = messages.latest_by_room(c, room_ids)
-            mention_map = messages.unread_mentions_by_room(
+            mention_msgs = messages.unread_mention_messages_by_room(
                 c, cursors, user_id=user_id, aliases=aliases
             )
 
@@ -952,7 +1069,11 @@ class Store:
             agents_needing_you: dict[str, list[dict[str, str]]] = defaultdict(list)
             for ar in agent_rows:
                 agents_needing_you[ar["room_id"]].append(
-                    {"agent": ar["agent_name"], "note": ar["note"] or ""}
+                    {
+                        "agent": ar["agent_name"],
+                        "note": ar["note"] or "",
+                        "updated_at": int(ar["updated_at"]),
+                    }
                 )
 
             out: list[dict[str, Any]] = []
@@ -962,8 +1083,24 @@ class Store:
                 latest = latest_map.get(rid)
                 unread = messages.count_from_others(c, rid, cursors[rid], user_id=user_id)
                 ny_agents = agents_needing_you.get(rid, [])
-                unread_mentions = mention_map.get(rid, 0)
+                mention_list = mention_msgs.get(rid, [])
+                unread_mentions = len(mention_list)
                 needs_you = bool(ny_agents or unread_mentions > 0)
+                last_mention = mention_list[-1] if mention_list else None
+                needs_you_at = max(
+                    [a["updated_at"] for a in ny_agents]
+                    + ([int(last_mention["created_at"])] if last_mention else [0])
+                )
+                mention_info = (
+                    {
+                        "id": last_mention["id"],
+                        "author_short": short_message_author(last_mention, user_id),
+                        "preview": message_preview_text(last_mention["body"]),
+                        "at": int(last_mention["created_at"]),
+                    }
+                    if last_mention
+                    else None
+                )
 
                 reasons: list[str] = []
                 if ny_agents:
@@ -1021,6 +1158,10 @@ class Store:
                         "created_at_iso": iso(created_at),
                         "pinned": r["pinned_at"] is not None,
                         "pinned_at": int(r["pinned_at"]) if r["pinned_at"] is not None else None,
+                        "archived": r["archived_at"] is not None,
+                        "archived_at": int(r["archived_at"]) if r["archived_at"] is not None else None,
+                        "visited_at": int(r["visited_at"]) if r["visited_at"] is not None else None,
+                        "is_session": is_agent_session_room(r["name"], r["project_key"]),
                         "unread": unread,
                         "last_message": last_msg,
                         "activity_at": activity_at,
@@ -1029,12 +1170,18 @@ class Store:
                         "needs_you": needs_you,
                         "needs_you_agents": ny_agents,
                         "unread_mentions": unread_mentions,
+                        "latest_mention": mention_info,
+                        "needs_you_at": needs_you_at,
                         "needs_you_reasons": reasons,
                         "needs_you_label": needs_you_label,
                         "needs_you_note": needs_you_note,
                     }
                 )
-            return filter_and_sort_inbox(out)
+            return filter_and_sort_inbox(out, include_archived=True)
+
+    def home_view(self, user_id: str) -> dict[str, Any]:
+        """The personal Home: Needs you, Favorites, Recent and collapsed agent sessions."""
+        return build_home(self.list_inbox(user_id))
 
     def members(self, user_id: str, room_id: str) -> list[dict[str, Any]]:
         with self.db.read() as c:

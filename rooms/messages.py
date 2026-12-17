@@ -216,14 +216,15 @@ def latest_by_room(conn: sqlite3.Connection, room_ids: list[str]) -> dict[str, d
     return {r["room_id"]: _row(r) for r in rows}
 
 
-def unread_mentions_by_room(
+def unread_mention_messages_by_room(
     conn: sqlite3.Connection,
     after_by_room: dict[str, int],
     *,
     user_id: str,
     aliases: set[str],
-) -> dict[str, int]:
-    """Count unread non-system, non-checkin messages from others that @mention any of `aliases`."""
+) -> dict[str, list[dict[str, Any]]]:
+    """Unread non-system, non-checkin messages from others that @mention any of `aliases`,
+    per room, oldest first. Authors can be people or agents; the reader's own posts never count."""
     if not after_by_room or not aliases:
         return {}
     clauses = " OR ".join("(m.room_id = ? AND m.id > ?)" for _ in after_by_room)
@@ -232,20 +233,30 @@ def unread_mentions_by_room(
         params += [room_id, after]
     mine_sql, mine_params = _not_mine(None, user_id)
     rows = conn.execute(
-        f"SELECT m.room_id, m.mentions FROM messages m WHERE ({clauses})"
-        " AND m.system = 0 AND m.checkin = 0 AND m.mentions != '[]'" + mine_sql,
+        _SELECT + f" WHERE ({clauses})"
+        " AND m.system = 0 AND m.checkin = 0 AND m.mentions != '[]'" + mine_sql + " ORDER BY m.id ASC",
         params + mine_params,
     ).fetchall()
-    counts: dict[str, int] = {}
+    found: dict[str, list[dict[str, Any]]] = {}
     for r in rows:
-        try:
-            mentioned = json.loads(r["mentions"] or "[]")
-        except ValueError:
-            continue
-        if any(isinstance(name, str) and name.strip().lower() in aliases for name in mentioned):
-            rid = r["room_id"]
-            counts[rid] = counts.get(rid, 0) + 1
-    return counts
+        msg = _row(r)
+        if any(
+            isinstance(name, str) and name.strip().lower() in aliases for name in msg["mentions"]
+        ):
+            found.setdefault(msg["room_id"], []).append(msg)
+    return found
+
+
+def unread_mentions_by_room(
+    conn: sqlite3.Connection,
+    after_by_room: dict[str, int],
+    *,
+    user_id: str,
+    aliases: set[str],
+) -> dict[str, int]:
+    """Count unread non-system, non-checkin messages from others that @mention any of `aliases`."""
+    found = unread_mention_messages_by_room(conn, after_by_room, user_id=user_id, aliases=aliases)
+    return {rid: len(msgs) for rid, msgs in found.items()}
 
 
 def purge_older_than(conn: sqlite3.Connection, room_id: str, cutoff: int) -> int:
