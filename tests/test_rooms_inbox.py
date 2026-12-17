@@ -207,7 +207,7 @@ async def test_permissions_personal_pins_and_web_inbox_end_to_end(inbox_live: Li
     assert alice.post(f"/r/{shared}/send", {"body": "@Bob please review the inbox"}).status_code == 303
 
     # Bob's inbox shows shared room with preview + unread + Mentioned you, NEVER Alice's private room
-    bob_html = bob.get("/rooms").text
+    bob_html = bob.get("/rooms?tab=all").text
     assert shared in _visible_room_ids(bob_html)
     assert secret not in bob_html
     assert "Alice private secret" not in bob_html
@@ -255,7 +255,7 @@ async def test_permissions_personal_pins_and_web_inbox_end_to_end(inbox_live: Li
 
     # Leaving the room removes it (and its preview) from Bob's inbox and revokes pin access
     assert bob.post(f"/r/{shared}/leave").status_code == 303
-    bob_after_leave = bob.get("/rooms").text
+    bob_after_leave = bob.get("/rooms?tab=all").text
     assert shared not in bob_after_leave
     assert "@Bob please review the inbox" not in bob_after_leave
     assert bob.post(f"/r/{shared}/pin").status_code == 404
@@ -266,7 +266,7 @@ async def test_inbox_escapes_html_in_names_and_previews(inbox_live: Live):
     room = await make_room(live, "carol", name='<b>XSS</b> room "1"')
     carol = live.web("carol")
     assert carol.post(f"/r/{room}/send", {"body": "<script>alert('xss')</script>"}).status_code == 303
-    html = carol.get("/rooms").text
+    html = carol.get("/rooms?tab=all").text
     assert "<script>alert('xss')</script>" not in html
     assert "&lt;script&gt;alert(&#x27;xss&#x27;)&lt;/script&gt;" in html
     assert "<b>XSS</b>" not in html

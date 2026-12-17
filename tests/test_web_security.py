@@ -108,7 +108,7 @@ async def test_rooms_dashboard(live: Live):
     await add_member(live, room, "erin", "frank")
     frank = live.web("frank")
     assert frank.post(f"/r/{room}/send", {"body": "hi there"}).status_code == 303
-    r = live.web("erin").get("/rooms")
+    r = live.web("erin").get("/rooms?tab=all")
     html = r.text
     # Compact list is the default view, with an optional grid toggle and New room action.
     assert 'id="inbox-items" data-view="list"' in html

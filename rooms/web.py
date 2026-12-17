@@ -565,7 +565,6 @@ font-size:.95rem;color:var(--muted);border:1.5px solid transparent;border-bottom
 .home-tabs a:focus-visible{outline:2px solid var(--pkd);outline-offset:-2px}
 .home-tabs a[aria-current="page"]{color:var(--ink);background:var(--paper);border-color:var(--line);box-shadow:inset 0 3px 0 var(--pkd)}
 .home-tabs .ct{font-size:.76rem;font-weight:700;padding:0 6px;border-radius:99px;background:var(--soft);color:var(--muted)}
-#panel-home[hidden],#panel-all[hidden]{display:none}
 .home-search{display:flex;gap:8px;align-items:center;margin:0 0 6px}
 .home-search .inbox-search{flex:1 1 auto}
 .home-sec{margin:20px 0 0}
@@ -574,8 +573,7 @@ text-transform:uppercase;color:var(--muted)}
 .home-h .ct{font-size:.76rem;padding:0 7px;border-radius:99px;background:var(--pk);color:#111;letter-spacing:0}
 #home-needs .home-h{color:var(--ink)}
 .home-hint{margin:-2px 0 8px;font-size:.84rem;color:var(--muted)}
-.home-list .inbox-preview.needs-line{display:block;white-space:normal;overflow:visible;-webkit-line-clamp:unset}
-.home-list .inbox-preview.needs-line+.needs-line{margin-top:1px}
+.inbox-items.home-list[data-view="list"] .inbox-preview.needs-line+.needs-line{margin-top:1px}
 #home-needs .home-list{border-color:var(--ink);box-shadow:4px 4px 0 var(--pkd)}
 .home-empty,.home-clear{background:var(--paper);border:1.5px dashed var(--line);border-radius:12px;padding:14px 16px;
 color:var(--muted);font-size:.92rem;line-height:1.5}
@@ -591,6 +589,8 @@ color:var(--muted);font-size:.92rem;line-height:1.5}
 .home-sessions>summary:focus-visible{outline:2px solid var(--pkd);outline-offset:1px}
 .home-sessions .home-hint{margin:0 14px 8px}
 .home-sessions .home-list{border:0;border-top:1px solid var(--line);border-radius:0 0 12px 12px;box-shadow:none}
+.inbox-items.home-list[data-view="list"] .inbox-author{display:inline-block;max-width:11em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}
+.inbox-items.home-list[data-view="list"] .inbox-preview.needs-line{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;white-space:normal}
 .badge.quiet{background:var(--soft);color:var(--muted);border:1px solid var(--line)}
 .inbox-row.is-archived .inbox-name{color:var(--muted)}
 .inbox-act-form{display:flex;align-items:center;padding:0 10px 0 0;flex:none}
@@ -625,8 +625,17 @@ body.dash .top{padding:10px 16px 2px;flex-wrap:nowrap}
 .inbox-pill{min-height:38px;flex:none}
 .inbox-items[data-view="list"] .inbox-pin-form{padding:0 0 0 4px}
 .inbox-pin{width:44px;height:44px}
-.inbox-act-form{padding:0 8px 0 0}
-.inbox-act{min-height:44px;min-width:44px;opacity:.9}
+.inbox-act-form{padding:0 4px 0 0}
+.inbox-act{min-height:44px;min-width:44px;padding:4px 6px;font-size:.76rem;opacity:.9}
+.home-hint{display:none}
+.home-sec{margin-top:14px}
+.home-search{margin-bottom:2px}
+.inbox-items.home-list[data-view="list"] .inbox-link{gap:2px;padding:8px 6px 8px 2px}
+.inbox-items.home-list[data-view="list"] .inbox-top{gap:3px 6px}
+.inbox-items.home-list[data-view="list"] .inbox-name{-webkit-line-clamp:1}
+.inbox-items.home-list[data-view="list"] .inbox-preview{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;white-space:normal}
+.inbox-items.home-list[data-view="list"] .inbox-side{justify-content:flex-start;gap:8px}
+.inbox-items.home-list[data-view="list"] .inbox-arrow{display:none}
 .home-tabs a{min-height:44px}
 .home-search .inbox-search input{height:44px}
 .inbox-items[data-view="list"] .inbox-link{flex-direction:column;align-items:stretch;gap:6px;padding:11px 12px 11px 4px}
@@ -639,31 +648,9 @@ body.dash .top{padding:10px 16px 2px;flex-wrap:nowrap}
 .inbox-items[data-view="grid"] .inbox-pin-form{top:6px;right:6px}}
 """
 
-HOME_JS = """
-(function () {
-  var home = document.getElementById('panel-home');
-  var all = document.getElementById('panel-all');
-  var tabs = Array.prototype.slice.call(document.querySelectorAll('.home-tabs a[data-tab]'));
-  if (!home || !all || !tabs.length) return;
-  function show(which, push) {
-    home.hidden = which !== 'home';
-    all.hidden = which !== 'all';
-    tabs.forEach(function (t) {
-      if (t.getAttribute('data-tab') === which) t.setAttribute('aria-current', 'page');
-      else t.removeAttribute('aria-current');
-    });
-    if (push && window.history && history.replaceState) {
-      history.replaceState(null, '', which === 'home' ? '/rooms' : '/rooms?tab=all');
-    }
-  }
-  tabs.forEach(function (t) {
-    t.addEventListener('click', function (ev) {
-      if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button) return;
-      ev.preventDefault();
-      show(t.getAttribute('data-tab'), true);
-    });
-  });
-})();
+PAGESHOW_JS = """
+// A page restored from the back/forward cache would show old pins, counts and search text.
+window.addEventListener('pageshow', function (ev) { if (ev.persisted) location.reload(); });
 """
 
 ARROW = (
@@ -1980,7 +1967,7 @@ def register_web(mcp: FastMCP, app: App) -> None:
             '<form method="get" action="/rooms" class="home-search" role="search">'
             '<input type="hidden" name="tab" value="all">'
             f'<div class="inbox-search">{SEARCH_ICON}'
-            '<input type="search" name="q" maxlength="80" placeholder="Search all rooms, archived too…"'
+            '<input type="search" name="q" maxlength="80" placeholder="Search all rooms…"'
             ' autocomplete="off" aria-label="Search all rooms"></div>'
             '<button type="submit" class="ghost sm">Search</button></form>'
         ]
@@ -1993,7 +1980,7 @@ def register_web(mcp: FastMCP, app: App) -> None:
                     "Needs you",
                     len(needs),
                     lst([row(r, "needs") for r in needs]),
-                    "Unread @mentions of you and agents waiting on you, from every room, archived or not.",
+                    "Unread @mentions and agent requests, archived or not.",
                 )
             )
         else:
@@ -2063,8 +2050,7 @@ def register_web(mcp: FastMCP, app: App) -> None:
             summary = f"Agent sessions · {len(sessions)}" + (f" · {s_needs} with new messages" if s_needs else "")
             parts.append(
                 '<details class="home-sessions" id="home-sessions"><summary>'
-                f'{e(summary)}</summary><p class="home-hint">Temporary rooms agents open for a coding session. '
-                f'Hidden from Home to keep it short.</p>{lst([row(r, "session") for r in sessions])}</details>'
+                f'{e(summary)}</summary><p class="home-hint">Temporary rooms for coding sessions.</p>{lst([row(r, "session") for r in sessions])}</details>'
             )
 
         foot = [f'<a href="/rooms?tab=all">Browse all {home["total"] - home["archived_count"]} rooms</a>']
@@ -2107,7 +2093,11 @@ def register_web(mcp: FastMCP, app: App) -> None:
         if not all_rooms:
             tab = "all"
         home = store.home_view(user["id"]) if all_rooms else None
-        ordered = filter_and_sort_inbox(all_rooms, flt="all", sort=active_sort, q="", include_archived=True)
+        ordered = (
+            filter_and_sort_inbox(all_rooms, flt="all", sort=active_sort, q="", include_archived=True)
+            if tab == "all"
+            else []  # Home renders only its own panel: no hidden All rows, no stale duplicate state
+        )
         visible_ids = {
             r["id"] for r in filter_and_sort_inbox(all_rooms, flt=active_filter, sort=active_sort, q=q)
         }
@@ -2246,7 +2236,7 @@ def register_web(mcp: FastMCP, app: App) -> None:
         )
 
         shown_count = len(visible_ids)
-        if not all_rooms:
+        if not all_rooms or tab == "home":
             count_text = ""
         elif active_filter == "all" and not q:
             count_text = str(len(live_rooms))
@@ -2345,11 +2335,10 @@ def register_web(mcp: FastMCP, app: App) -> None:
             '<a class="dash-scrim" href="#" aria-label="Close"></a><div class="dash-box dash-connect">'
             '<a class="dash-x" href="#">Close</a>' + install_lines() + "</div></div>"
         )
-        home_html = render_home(home, now, csrf) if home else ""
         tabs_html = (
             '<nav class="home-tabs" aria-label="Rooms view">'
-            f'<a href="/rooms" id="tab-home" data-tab="home"{" aria-current=\"page\"" if tab == "home" else ""}>Home</a>'
-            f'<a href="/rooms?tab=all" id="tab-all" data-tab="all"{" aria-current=\"page\"" if tab == "all" else ""}>'
+            f'<a href="/rooms" id="tab-home"{" aria-current=\"page\"" if tab == "home" else ""}>Home</a>'
+            f'<a href="/rooms?tab=all" id="tab-all"{" aria-current=\"page\"" if tab == "all" else ""}>'
             f'All rooms<span class="ct">{counts["all"]}</span></a></nav>'
             if all_rooms
             else ""
@@ -2361,19 +2350,24 @@ def register_web(mcp: FastMCP, app: App) -> None:
             '<a class="dash-create-btn" href="#new-room"><span class="pl" aria-hidden="true">+</span>New room</a>'
             "</div>"
             + tabs_html
-            + (f'<section id="panel-home" aria-label="Home"{"" if tab == "home" else " hidden"}>{home_html}</section>' if home else "")
-            + f'<section id="panel-all" aria-label="All rooms"{"" if tab == "all" else " hidden"}>'
-            + (toolbar if all_rooms else "")
-            + f'<ul class="inbox-items" id="inbox-items" data-view="{e(active_view)}"'
-            f' data-active-filter="{e(active_filter)}" data-active-sort="{e(active_sort)}"'
-            + ("" if shown_count > 0 else " hidden")
-            + f'>{"".join(items_html)}</ul>'
-            + empty_box
-            + "</section>"
+            + (
+                f'<section id="panel-home" aria-label="Home">{render_home(home, now, csrf)}</section>'
+                if tab == "home" and home
+                else (
+                    '<section id="panel-all" aria-label="All rooms">'
+                    + (toolbar if all_rooms else "")
+                    + f'<ul class="inbox-items" id="inbox-items" data-view="{e(active_view)}"'
+                    f' data-active-filter="{e(active_filter)}" data-active-sort="{e(active_sort)}"'
+                    + ("" if shown_count > 0 else " hidden")
+                    + f'>{"".join(items_html)}</ul>'
+                    + empty_box
+                    + "</section>"
+                )
+            )
             + new_room
             + connect
-            + f'<script nonce="{request.state.nonce}">{INBOX_JS}</script>'
-            + f'<script nonce="{request.state.nonce}">{HOME_JS}</script>'
+            + (f'<script nonce="{request.state.nonce}">{INBOX_JS}</script>' if tab == "all" else "")
+            + f'<script nonce="{request.state.nonce}">{PAGESHOW_JS}</script>'
         )
         name = str(user["name"] or "")
         user_initials = "".join(w[0] for w in name.split()[:2]).upper() or "?"

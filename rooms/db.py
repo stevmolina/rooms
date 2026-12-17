@@ -285,6 +285,8 @@ MIGRATIONS: list[tuple[str, str, str]] = [
     # the web room page, never by agent or token traffic or the live poll. Existing databases
     # start with NULL: read cursors cannot tell a person from a bot, so nothing is backfilled.
     ("members", "visited_at", "INTEGER"),
+    # Tie-breaker for visits in the same second: a per-person counter, higher = later.
+    ("members", "visit_seq", "INTEGER"),
 ]
 
 

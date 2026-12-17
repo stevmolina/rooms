@@ -352,7 +352,9 @@ def build_home(
         for r in rooms
         if r["visited_at"] is not None and not r["archived"] and not r["is_session"]
     ]
-    visited.sort(key=lambda r: (-int(r["visited_at"]), r["name"].casefold(), r["id"]))
+    visited.sort(
+        key=lambda r: (-int(r["visited_at"]), -int(r.get("visit_seq") or 0), r["name"].casefold(), r["id"])
+    )
     recent = [r for r in visited[:recent_limit] if r["id"] not in shown]
     shown.update(r["id"] for r in recent)
 
@@ -1017,8 +1019,10 @@ class Store:
         calls this: agent and token traffic, read cursors and the live poll never do."""
         with self.db.tx() as c:
             cur = c.execute(
-                "UPDATE members SET visited_at = ? WHERE room_id = ? AND user_id = ?",
-                (self.now(), room_id, user_id),
+                "UPDATE members SET visited_at = ?, visit_seq = ("
+                "SELECT COALESCE(MAX(visit_seq), 0) + 1 FROM members WHERE user_id = ?)"
+                " WHERE room_id = ? AND user_id = ?",
+                (self.now(), user_id, room_id, user_id),
             )
             return bool(cur.rowcount)
 
@@ -1035,7 +1039,7 @@ class Store:
             user_row = c.execute("SELECT id, name FROM users WHERE id = ?", (user_id,)).fetchone()
             aliases = user_mention_aliases(user_row["name"] if user_row else "")
             rows = c.execute(
-                "SELECT r.*, m.role, m.pinned_at, m.archived_at, m.visited_at FROM rooms r"
+                "SELECT r.*, m.role, m.pinned_at, m.archived_at, m.visited_at, m.visit_seq FROM rooms r"
                 " JOIN members m ON m.room_id = r.id WHERE m.user_id = ?",
                 (user_id,),
             ).fetchall()
@@ -1161,6 +1165,7 @@ class Store:
                         "archived": r["archived_at"] is not None,
                         "archived_at": int(r["archived_at"]) if r["archived_at"] is not None else None,
                         "visited_at": int(r["visited_at"]) if r["visited_at"] is not None else None,
+                        "visit_seq": int(r["visit_seq"] or 0),
                         "is_session": is_agent_session_room(r["name"], r["project_key"]),
                         "unread": unread,
                         "last_message": last_msg,

@@ -404,7 +404,8 @@ def home_live(tmp_path: Path):
 
 
 def _home_rows(html: str) -> list[str]:
-    panel = html.split('id="panel-home"', 1)[1].split('id="panel-all"', 1)[0]
+    assert 'id="panel-all"' not in html  # only the active panel is rendered
+    panel = html.split('id="panel-home"', 1)[1]
     return re.findall(r'<li class="home-row[^"]*" data-room="([^"]+)"', panel)
 
 
@@ -423,7 +424,8 @@ async def test_web_home_default_all_tab_and_first_use_message(home_live: Live):
     alice = live.web("alice")
     html = alice.get("/rooms").text
     assert 'id="panel-home" aria-label="Home">' in html  # Home is the default tab
-    assert 'id="panel-all" aria-label="All rooms" hidden' in html
+    assert 'id="panel-all"' not in html and 'id="inbox-items"' not in html  # no hidden duplicate
+    assert 'id="inbox-count"></span>' in html  # no "N of M" counter belongs to Home
     assert "this starts empty and fills in as you go" in html  # honest first use
     assert _home_rows(html) == []
     assert "All clear" in html
@@ -432,6 +434,7 @@ async def test_web_home_default_all_tab_and_first_use_message(home_live: Live):
     assert room in _all_rows(alice.get("/rooms?tab=all").text)
     legacy = alice.get("/rooms?filter=unread&view=grid").text
     assert 'id="panel-all" aria-label="All rooms">' in legacy and 'data-view="grid"' in legacy
+    assert 'id="panel-home"' not in legacy
 
 
 async def test_web_visits_only_from_human_navigation(home_live: Live):
@@ -515,7 +518,7 @@ async def test_web_archived_session_room_mention_stays_on_home(home_live: Live):
     alice.post(f"/r/{room}/archive", {"archived": "1"})
     html = alice.get("/rooms", headers=BROWSER).text
     assert _home_rows(html) == [room]
-    panel = html.split('id="panel-home"', 1)[1].split('id="panel-all"', 1)[0]
+    panel = html.split('id="panel-home"', 1)[1]
     assert "Needs you" in panel and "mentioned you" in panel and "migration drops a column" in panel
     assert "archived" in panel and "agent session" in panel and "Restore " in panel
 
@@ -532,3 +535,52 @@ async def test_web_home_escapes_names_and_has_accessible_structure(home_live: Li
     assert 'aria-current="page"' in html
     assert 'aria-label="Archive &lt;img' in html  # accessible name carries the room, escaped
     assert _home_rows(html) == [room]
+
+
+async def test_web_tabs_are_plain_links_and_state_follows_the_url(home_live: Live):
+    live = home_live
+    room = await make_room(live, "erin", name="Pricing review")
+    other = await make_room(live, "erin", name="Orbit infra")
+    erin = live.web("erin")
+    searched = erin.get("/rooms?tab=all&q=pricing", headers=BROWSER).text
+    assert 'value="pricing"' in searched and "1 of 2" in searched
+    assert _all_rows(searched) == [room]
+    # Home is a separate server-rendered page: no leftover "1 of 2" counter or search state.
+    home = erin.get("/rooms", headers=BROWSER).text
+    assert "1 of 2" not in home and 'value="pricing"' not in home and 'id="inbox-items"' not in home
+    assert re.search(r'<a href="/rooms" id="tab-home" aria-current="page">Home</a>', home)
+    assert '<a href="/rooms?tab=all" id="tab-all">' in home  # plain native link, clean URL
+    # A pin made on All rooms (JS fetch) shows on Home on the very next load, no cache in between.
+    pin = erin.post(f"/r/{other}/pin", {"pinned": "1"}, headers={"Accept": "application/json"})
+    assert pin.json()["pinned"] is True
+    assert re.search(rf'id="home-favorites".*data-room="{other}"', erin.get("/rooms").text, re.S)
+    # Row forms on All rooms send the person back to the same tab and query.
+    allhtml = erin.get("/rooms?tab=all&q=orbit").text
+    assert 'name="next" value="/rooms?tab=all&amp;q=orbit"' in allhtml
+    # The page script reloads a back/forward-cache restore so old state never lingers.
+    assert "ev.persisted" in home and "ev.persisted" in allhtml
+    # And the inbox script only ships with All rooms.
+    assert "rooms_inbox_view" in allhtml and "rooms_inbox_view" not in home
+
+
+def test_same_second_visits_order_by_latest_visit_not_by_name():
+    store, t = _store()
+    a = store.create_room("u1", "Aardvark")
+    z = store.create_room("u1", "Zebra")
+    m = store.create_room("u1", "Mango")
+    t[0] += 10  # the clock does not move between these visits
+    for r in (z, a, m):
+        store.record_visit("u1", r["id"])
+    assert _ids(store.home_view("u1")["recent"]) == [m["id"], a["id"], z["id"]]
+    store.record_visit("u1", z["id"])
+    assert _ids(store.home_view("u1")["recent"])[0] == z["id"]
+
+
+def test_mobile_home_rows_are_tight():
+    from rooms import web
+
+    css = web.DASH_CSS
+    mobile = css[css.index("@media (max-width:640px)") :]
+    assert "-webkit-line-clamp:2" in mobile  # previews limited to two lines
+    assert ".home-hint{display:none}" in mobile  # section hints are desktop only
+    assert 'placeholder="Search all rooms…"' in __import__("inspect").getsource(web)
