@@ -127,3 +127,13 @@ async def test_rooms_dashboard(live: Live):
     assert rows >= 2 and f'<span class="dash-count" id="inbox-count">{rows}</span>' in html
     assert 'class="brand" href="/"' in html and "Sign out" in html
     assert "innerHTML" not in html
+
+
+def test_prompt_first_setup(live: Live):
+    guide = live.web(None).get("/setup")
+    assert guide.status_code == 200 and guide.headers["content-type"].startswith("text/markdown")
+    assert f"{live.url}/mcp" in guide.text and "rooms_list" in guide.text
+    for path in ("/rooms", "/settings"):
+        html = live.web("alice").get(path).text
+        assert f"Set up {live.url}/setup</pre>" in html
+        assert html.index("Copy prompt") < html.index("Set up manually") < html.index("claude mcp add")

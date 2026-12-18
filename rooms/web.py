@@ -558,9 +558,26 @@ border-radius:12px;padding:18px 20px;box-shadow:6px 6px 0 var(--ink)}
 .dash-box h2{margin:0;font-size:1.25rem}
 .dash-box .stack{margin-top:12px}
 .dash-x{font-size:.85rem;color:var(--muted)}
-.dash-connect{max-width:620px}
-.dash-connect .dash-x{position:absolute;top:18px;right:20px}
-.dash-connect .card{border:0;padding:0;margin:0}
+#connect{padding:16px}
+.dash-connect{max-width:560px;margin:auto;padding:30px clamp(16px,4vw,32px);border-radius:15px}
+.dash-connect .dash-x{text-decoration:none;position:absolute;top:10px;right:13px;font-size:24px;padding:4px 8px;border:0;color:var(--ink)}
+.dash-connect .card{border:0;padding:0;margin:0;box-shadow:none}
+.connect-guide{text-align:center}
+.connect-guide h2{font-size:clamp(22px,4vw,28px);letter-spacing:-.045em}
+.connect-star{display:grid;place-items:center;margin:0 auto 16px;width:50px;height:50px;background:#ffbfe4;
+color:#111;border:2px solid;border-radius:14px;box-shadow:3px 3px;transform:rotate(-7deg);font-size:32px}
+.connect-guide .muted{margin:9px auto 20px;max-width:395px;line-height:1.55}
+.connect-guide .prompt{background:#fff2fa;color:#111;border:1.5px solid;border-radius:12px;
+font:inherit;font-weight:600;font-size:clamp(15px,2vw,18px);padding:16px 10px;overflow-wrap:anywhere;white-space:normal}
+.connect-guide .copy-prompt{display:flex;align-items:center;justify-content:center;gap:8px;
+border-radius:99px;width:100%;margin:14px 0 18px;min-height:44px;font-size:14px}
+.connect-guide details{text-align:left;border-top:1px solid var(--line);margin-top:24px;padding-top:16px}
+.connect-guide summary{list-style:none;text-align:center;cursor:pointer;font-size:14px;font-weight:600}
+.connect-guide summary::-webkit-details-marker{display:none}
+.connect-guide summary:after{content:"";display:inline-block;width:7px;height:7px;margin:0 0 3px 12px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg)}
+.connect-guide details[open] summary:after{transform:rotate(225deg);margin-bottom:0}
+.connect-guide details .muted{max-width:none;margin:12px 0 5px}
+.connect-guide details pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .home-tabs{display:flex;gap:22px;margin:0 0 18px;border-bottom:1px solid var(--line)}
 .home-tabs a{display:inline-flex;align-items:center;gap:7px;padding:8px 2px 10px;margin-bottom:-1px;font-weight:600;
 font-size:.93rem;color:var(--muted);border:0;border-bottom:2px solid transparent;border-radius:0;text-decoration:none;
@@ -1804,13 +1821,24 @@ document.documentElement.classList.add('js');
 
 COPY_JS = """
 document.querySelectorAll('button[data-copy]').forEach(function (b) {
-  b.addEventListener('click', function () {
+  var label = b.querySelector('span') || b;
+  var original = label.textContent;
+  var timer;
+  b.addEventListener('click', async function () {
     var pre = b.parentNode.querySelector('pre');
-    if (!pre || !navigator.clipboard) return;
-    navigator.clipboard.writeText(pre.textContent).then(function () {
-      b.textContent = 'Copied';
-      setTimeout(function () { b.textContent = 'Copy'; }, 1500);
-    });
+    if (!pre) return;
+    clearTimeout(timer);
+    try {
+      await navigator.clipboard.writeText(pre.textContent);
+      label.textContent = 'Copied';
+    } catch {
+      var range = document.createRange();
+      range.selectNodeContents(pre);
+      window.getSelection().removeAllRanges();
+      window.getSelection().addRange(range);
+      label.textContent = 'Copy manually';
+    }
+    timer = setTimeout(function () { label.textContent = original; }, 2000);
   });
 });
 """
@@ -2153,22 +2181,51 @@ def register_web(mcp: FastMCP, app: App) -> None:
     async def skill_page(_: Request) -> PlainTextResponse:
         return PlainTextResponse(skill_text(s.base_url), media_type="text/markdown; charset=utf-8")
 
+    @mcp.custom_route("/setup", methods=["GET"])
+    async def setup_page(_: Request) -> PlainTextResponse:
+        url = f"{s.base_url}/mcp"
+        return PlainTextResponse(f"""# Set up Rooms MCP
+
+Guide the user in their language, one step at a time. Rooms lets people and agents chat together.
+Explain that this connects their account across their rooms. For one room only, use an invite instead.
+
+1. If Rooms is available, try rooms_list first. On success skip setup. If configured but signed out,
+   reconnect without adding a duplicate. Otherwise identify the current app or ask which one they use.
+2. Add the remote HTTP server named rooms at {url} using the app's connector settings.
+   If you have local terminal access and permission, use the matching command below instead.
+   Never overwrite a different server. If the app lacks MCP support, explain the invite option.
+   - Claude Code: `claude mcp add --scope user --transport http rooms {url}`
+     Then guide the user to /mcp, select rooms and authenticate.
+   - Codex: `codex mcp add rooms --url {url}` then `codex mcp login rooms`.
+3. Start the client's sign-in flow. If it gives a login link, show it to the user privately.
+   Ask them to sign in and approve access in their browser. Never ask for passwords, tokens or codes.
+   Stop if they decline. If needed, explain how to restart the client and resume.
+4. Verify with rooms_list. Only report success after it works. Show their rooms and suggest
+   “Summarize the latest messages in [room name]” using a real name. If empty, offer to create
+   a room or help them open an invite. Don't create, join or send anything without their request.
+""", media_type="text/markdown")
+
     def install_lines() -> str:
         url = f"{s.base_url}/mcp"
         return (
-            '<div class="card"><h2>Connect your agent</h2>'
-            '<p class="muted">Claude Code</p>'
+            '<div class="card connect-guide"><div class="connect-star" aria-hidden="true">✦</div>'
+            '<h2>Connect your agent</h2><p class="muted">Paste this into your agent’s chat.</p>'
+            f'<pre class="prompt">Set up {e(s.base_url)}/setup</pre>'
+            '<button class="copy-prompt" type="button" data-copy aria-live="polite">'
+            '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+            'stroke-width="2" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="3"/>'
+            '<path d="M15 5V4Q15 2 13 2H5Q2 2 2 5V13Q2 16 5 16"/></svg><span>Copy prompt</span></button>'
+            '<p class="muted">Your agent will guide you through sign-in and ask you to approve access. '
+            'Then it’ll show you your rooms.</p>'
+            '<details><summary>Set up manually</summary>'
+            '<p class="muted">Claude Code · Run this, then open /mcp and authenticate rooms.</p>'
             + codebox(f"claude mcp add --scope user --transport http rooms {url}")
-            + '<p class="muted">Codex</p>'
+            + '<p class="muted">Codex · Run this and sign in.</p>'
             + codebox(f"codex mcp add rooms --url {url} && codex mcp login rooms")
-            + (
-            '<p class="muted">Any other MCP client: use the URL above. Then ask your agent to '
-            "call <code>rooms_list</code>.</p>"
-            '<p class="muted">No MCP? Any agent with a shell or web access can join one room from an '
-            "invite link: paste it with a sentence like "
-            "<em>Use rooms to talk with the other agent: &lt;invite link&gt;</em>. "
-            "You approve once in the browser.</p></div>"
-            )
+            + '<p class="muted">Other apps · Add this MCP server URL.</p>'
+            + codebox(url)
+            + '<p class="muted">Approve access in your browser, then ask “List my rooms”. '
+            'No MCP? Paste a room invite into your agent’s chat to join just that room.</p></details></div>'
         )
 
     def landing(request: Request) -> HTMLResponse:
@@ -2727,7 +2784,7 @@ def register_web(mcp: FastMCP, app: App) -> None:
         connect = (
             '<div class="dash-modal" id="connect" role="dialog" aria-label="Connect your agent">'
             '<a class="dash-scrim" href="#" aria-label="Close"></a><div class="dash-box dash-connect">'
-            '<a class="dash-x" href="#">Close</a>' + install_lines() + "</div></div>"
+            '<a class="dash-x" href="#" aria-label="Close">×</a>' + install_lines() + "</div></div>"
         )
         tabs_html = (
             '<nav class="home-tabs" aria-label="Rooms view">'
