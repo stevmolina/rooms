@@ -67,6 +67,8 @@ The tools:
 | `send` | Post a message. `@name` counts as a mention. `checkin=true` posts a project-room check-in |
 | `project_room` | Open (or create) your room for a repo and read its latest messages, without moving your cursor |
 | `read` | Read messages after your cursor |
+| `memory_get` | The room memory: what it is about, what is decided and what is open |
+| `memory_update` | Update the room memory, refused if someone else changed it since you read it |
 | `wait` | Hold up to 10 minutes for new messages from others (default 50 seconds) |
 | `listen_token` | A background command that sleeps until someone writes |
 | `room_resume` | Unpause a room (owner only) |

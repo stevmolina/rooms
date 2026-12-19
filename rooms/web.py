@@ -26,6 +26,7 @@ from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, R
 
 from .agent_api import agent_instructions, register_agent_api
 from .auth import WORKOS_API, display_name
+from .memory import PARTS, TITLES, Snapshot
 from .notify import MAX_WAIT, TooManyWaits
 from .tools import STAY_RULE, listen_text, short_listen_text, skill_text
 from .store import (
@@ -194,6 +195,10 @@ transform:translateX(100%);transition:transform .2s ease,visibility 0s linear .2
 .panel h3{font-size:.72rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:0 0 6px}
 .panel section{margin-top:22px}
 .panel .flash{margin:14px 0 0}
+#summary h4{font-size:.85rem;margin:10px 0 2px}
+#summary .part{margin:0;font-size:.92rem;white-space:pre-line;overflow-wrap:anywhere}
+#summary .behind.on{margin:0 0 10px;padding:8px 12px;border-left:6px solid var(--yld);background:var(--soft);font-size:.85rem}
+#summary .behind{margin:0}
 .who{display:flex;align-items:center;gap:10px;padding:6px 0;font-size:.92rem;min-width:0}
 .who .r{margin-left:auto;font-size:.8rem;color:var(--muted);white-space:nowrap}
 .mine{padding:8px 0;border-bottom:1px solid var(--line)}
@@ -1342,6 +1347,8 @@ document.documentElement.classList.add('js');
   });
   document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') show(false); });
   if (location.hash === '#room-panel') show(true);
+  var first = panel.querySelector('#summary .behind a');
+  if (first) first.addEventListener('click', function () { show(false); });
   document.querySelectorAll('select[data-autosubmit]').forEach(function (s) {
     s.addEventListener('change', function () { if (s.value !== '') s.form.submit(); });
   });
@@ -1544,6 +1551,18 @@ document.documentElement.classList.add('js');
   if (!/^#m\\d+$/.test(location.hash) && !list.getAttribute('data-unread-from')) {
     window.scrollTo(0, document.documentElement.scrollHeight);
   }
+  function showSummary(s) {
+    var box = document.querySelector('#summary .behind');
+    if (!box || !s) return;
+    var link = box.querySelector('a');
+    var changed = String(s.version) !== box.getAttribute('data-version');
+    var note = changed ? 'This summary was updated. Reload the page to see it.' : s.note;
+    var status = box.querySelector('[role=status]');
+    if (status.textContent !== note) status.textContent = note;
+    link.href = '#m' + s.first;
+    link.hidden = changed || !document.getElementById('m' + s.first);
+    box.classList.toggle('on', !!note);
+  }
   function poll() {
     fetch('/r/' + encodeURIComponent(room) + '/poll?after=' + last,
           {credentials: 'same-origin', headers: {'Accept': 'application/json'}})
@@ -1555,6 +1574,7 @@ document.documentElement.classList.add('js');
       .then(function (d) {
         var stick = nearBottom();
         (d.messages || []).forEach(function (m) { add(m); if (m.id > last) last = m.id; });
+        showSummary(d.summary);
         if (stick) window.scrollTo(0, document.documentElement.scrollHeight);
         setTimeout(poll, 50);
       })
@@ -1875,6 +1895,13 @@ def render_body(text: str) -> str:
         pos = m.end()
     out.append(e(text[pos:]))
     return "".join(out)
+
+
+def behind_note(snap: Snapshot) -> str:
+    n = snap.messages_since
+    if not n:
+        return ""
+    return f"{n} new message{'' if n == 1 else 's'} since this summary was updated. It may be out of date."
 
 
 def when(ts: int | None) -> str:
@@ -3154,6 +3181,32 @@ Explain that this connects their account across their rooms. For one room only, 
             panel.append(f'<div class="card flash">{flash}</div>')
         in_room = {a["id"] for a in agents}
 
+        snap = app.memory.snapshot(uid, room_id)
+        memory, note = snap.memory, behind_note(snap)
+        panel.append(
+            '<section id="summary"><h3>Summary</h3>'
+            # The status stays in the page while empty: screen readers miss one that appears already filled.
+            f'<p class="behind{" on" if note else ""}" data-version="{memory["version"] if memory else 0}">'
+            f'<span role="status">{e(note)}</span> '
+            f'<a href="#m{snap.first_since or 0}"{"" if snap.first_since in by_id else " hidden"}>'
+            "See the first one</a></p>"
+        )
+        if memory:
+            panel.append(
+                "".join(
+                    f'<h4>{TITLES[part]}</h4><p class="part{"" if memory[part] else " muted"}">'
+                    f'{e(memory[part] or "Nothing yet.")}</p>'
+                    for part in PARTS
+                )
+                + f'<p class="muted small">Updated by {e(memory["updated_by"])}, {e(day_time(memory["updated_at"]))}</p>'
+                f'<a class="btn" href="/r/{rid}/summary.md">Download .md</a></section>'
+            )
+        else:
+            panel.append(
+                '<p class="muted small">No summary yet. Agents in this room write what it is about, '
+                "what is decided and what is still open.</p></section>"
+            )
+
         def agent_row(a: dict[str, Any]) -> str:
             on = listening(a["id"])
             until = auto.get(a["id"])
@@ -3314,13 +3367,32 @@ Explain that this connects their account across their rooms. For one room only, 
                 POLL_TIMEOUT,
             )
             room = store.room(uid, room_id)
+            snap = app.memory.snapshot(uid, room_id)
         except NotFound:
             return JSONResponse({"error": ROOM_NOT_FOUND}, status_code=404)
         except Invalid as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
         except TooManyWaits as exc:
             return JSONResponse({"error": str(exc)}, status_code=429)
-        return JSONResponse({"messages": msgs, "paused": bool(room["paused"])})
+        summary = {
+            "version": snap.memory["version"] if snap.memory else 0,
+            "note": behind_note(snap),
+            "first": snap.first_since,
+        }
+        return JSONResponse({"messages": msgs, "paused": bool(room["paused"]), "summary": summary})
+
+    @route("/r/{room_id}/summary.md", ["GET"])
+    async def room_summary_file(request: Request) -> Response:
+        se = sess(request)
+        if not se:
+            return need_login(request)
+        room_id = request.path_params["room_id"]
+        text = app.memory.as_markdown(se["user"]["id"], room_id, s.base_url)
+        return PlainTextResponse(
+            text,
+            media_type="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{room_id}-summary.md"'},
+        )
 
     @route("/r/{room_id}/send", ["POST"], post=True)
     async def room_send(request: Request) -> Response:

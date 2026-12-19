@@ -598,8 +598,12 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
         if request.query_params.get("format") in ("markdown", "md"):
             text = app.memory.as_markdown(g["user_id"], room_id, s.base_url)
             return PlainTextResponse(text, media_type="text/markdown; charset=utf-8")
-        mem = app.memory.get(g["user_id"], room_id)
-        out: dict[str, Any] = {"memory": mem, "room": summary(g["user_id"], room_id)}
+        mem, messages_since, _ = app.memory.snapshot(g["user_id"], room_id)
+        out: dict[str, Any] = {
+            "memory": mem,
+            "messages_since": messages_since,
+            "room": summary(g["user_id"], room_id),
+        }
         if request.query_params.get("history") == "true":
             out["history"] = app.memory.history(g["user_id"], room_id)[1:]
         if mem is None:

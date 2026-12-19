@@ -166,6 +166,15 @@ def count_from_others(
     return int(r[0])
 
 
+def chat_since(conn: sqlite3.Connection, room_id: str, created_after: int) -> tuple[int, int | None]:
+    r = conn.execute(
+        "SELECT COUNT(*), MIN(id) FROM messages"
+        " WHERE room_id = ? AND created_at > ? AND system = 0 AND checkin = 0",
+        (room_id, created_after),
+    ).fetchone()
+    return int(r[0]), r[1]
+
+
 def first_recent_from_others(
     conn: sqlite3.Connection,
     room_id: str,
