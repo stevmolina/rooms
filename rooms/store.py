@@ -509,6 +509,8 @@ _LIMIT_TEXT = {
     "agent_start": "too many agent sign-ins for this invite",
     "agent_start_owner": "too many agent sign-ins for this person's invites",
     "device_view": "too many code lookups",
+    "status": "too many status updates",
+    "memory": "too many memory updates",
 }
 
 
