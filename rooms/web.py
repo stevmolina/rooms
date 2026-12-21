@@ -424,27 +424,30 @@ LANDING_STEPS = (
 
 # The signed-in room inbox at /rooms. Works with or without JS; modals open with :target.
 DASH_CSS = """
-body.dash .top,body.dash main{max-width:1040px}
-body.dash .top{padding:20px 32px 8px}
-body.dash main{padding:8px 32px 56px}
+body.dash .top,body.dash main{max-width:900px}
+body.dash .top{padding:20px 32px 10px}
+body.dash main{padding:6px 32px 64px}
 body.dash .top nav{gap:18px}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
-.dash-sm{font-size:.9rem;color:var(--muted)}
+.dash-sm{font-size:.88rem;color:var(--muted);transition:color .12s}
+.dash-sm:hover{color:var(--ink)}
 button.link.dash-sm{font-weight:400}
-.dash-who{display:flex;gap:8px;align-items:center;font-weight:600}
-.dash-connect-btn{display:inline-flex;gap:7px;align-items:center;border:1.5px solid var(--ink);border-radius:99px;
-padding:6px 14px;font-weight:600;font-size:.88rem;background:var(--paper);text-decoration:none!important}
-.dash-connect-btn:hover{background:var(--soft)}
-.dash-head{margin:20px 0 18px;display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap}
+.dash-who{display:flex;gap:8px;align-items:center;font-weight:600;font-size:.88rem}
+.dash-who .av{width:26px;height:26px;font-size:.62rem;border:1px solid color-mix(in srgb,var(--ink) 22%,transparent)}
+.dash-connect-btn{display:inline-flex;gap:7px;align-items:center;border:1px solid var(--line);border-radius:99px;
+padding:5px 13px;font-weight:600;font-size:.85rem;background:var(--paper);color:var(--ink);text-decoration:none!important;
+transition:border-color .12s,background .12s}
+.dash-connect-btn:hover{border-color:var(--ink);background:var(--soft)}
+.dash-head{margin:16px 0 18px;display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap}
 .dash-head-title{min-width:0}
-.dash-head h1{font-size:2.4rem;letter-spacing:-.04em;line-height:1.05;margin:2px 0 0;font-weight:800;display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
-.dash-count{font:700 1.65rem/1 Caveat,"Segoe Script",cursive;color:var(--muted);letter-spacing:0}
-.dash-create-btn{display:inline-flex;align-items:center;gap:8px;font-weight:700;font-size:.95rem;
-background:var(--ink);color:var(--on-ink);border:2px solid var(--ink);border-radius:10px;
-padding:9px 18px;text-decoration:none;box-shadow:3px 3px 0 var(--pkd);transition:transform .12s,box-shadow .12s;flex:none}
-.dash-create-btn:hover{transform:translate(-1px,-1px);box-shadow:4px 4px 0 var(--pkd)}
-.dash-create-btn .pl{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;
-background:var(--yl);color:#111;font-size:1rem;line-height:1;font-weight:800}
+.dash-head .hw{font-size:1.25rem;color:var(--muted);display:block}
+.dash-head h1{font-size:2.15rem;letter-spacing:-.04em;line-height:1.08;margin:2px 0 0;font-weight:800;display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.dash-count{font:700 1.55rem/1 Caveat,"Segoe Script",cursive;color:var(--muted);letter-spacing:0}
+.dash-create-btn{display:inline-flex;align-items:center;gap:7px;font-weight:600;font-size:.9rem;
+background:var(--ink);color:var(--on-ink);border:1.5px solid var(--ink);border-radius:99px;
+padding:8px 17px;text-decoration:none;transition:opacity .12s,transform .12s;flex:none}
+.dash-create-btn:hover{opacity:.88}
+.dash-create-btn .pl{display:inline-block;color:var(--pk);font-size:1.15rem;line-height:1;font-weight:700;margin-top:-1px}
 .inbox-bar{display:flex;flex-direction:column;gap:12px;margin-bottom:14px}
 .inbox-controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .inbox-search{position:relative;flex:1 1 240px;min-width:0}
@@ -558,39 +561,157 @@ border-radius:12px;padding:18px 20px;box-shadow:6px 6px 0 var(--ink)}
 .dash-connect{max-width:620px}
 .dash-connect .dash-x{position:absolute;top:18px;right:20px}
 .dash-connect .card{border:0;padding:0;margin:0}
-.home-tabs{display:flex;gap:6px;margin:0 0 16px;border-bottom:1.5px solid var(--line)}
-.home-tabs a{display:inline-flex;align-items:center;gap:6px;padding:9px 16px;margin-bottom:-1.5px;font-weight:700;
-font-size:.95rem;color:var(--muted);border:1.5px solid transparent;border-bottom:0;border-radius:10px 10px 0 0;text-decoration:none}
-.home-tabs a:hover{color:var(--ink);background:var(--soft);opacity:1}
-.home-tabs a:focus-visible{outline:2px solid var(--pkd);outline-offset:-2px}
-.home-tabs a[aria-current="page"]{color:var(--ink);background:var(--paper);border-color:var(--line);box-shadow:inset 0 3px 0 var(--pkd)}
-.home-tabs .ct{font-size:.76rem;font-weight:700;padding:0 6px;border-radius:99px;background:var(--soft);color:var(--muted)}
-.home-search{display:flex;gap:8px;align-items:center;margin:0 0 6px}
-.home-search .inbox-search{flex:1 1 auto}
-.home-sec{margin:20px 0 0}
-.home-h{display:flex;align-items:center;gap:8px;margin:0 0 8px;font-size:.78rem;font-weight:800;letter-spacing:.09em;
-text-transform:uppercase;color:var(--muted)}
-.home-h .ct{font-size:.76rem;padding:0 7px;border-radius:99px;background:var(--pk);color:#111;letter-spacing:0}
-#home-needs .home-h{color:var(--ink)}
-.home-hint{margin:-2px 0 8px;font-size:.84rem;color:var(--muted)}
-.inbox-items.home-list[data-view="list"] .inbox-preview.needs-line+.needs-line{margin-top:1px}
-#home-needs .home-list{border-color:var(--ink);box-shadow:4px 4px 0 var(--pkd)}
-.home-empty,.home-clear{background:var(--paper);border:1.5px dashed var(--line);border-radius:12px;padding:14px 16px;
+.home-tabs{display:flex;gap:22px;margin:0 0 18px;border-bottom:1px solid var(--line)}
+.home-tabs a{display:inline-flex;align-items:center;gap:7px;padding:8px 2px 10px;margin-bottom:-1px;font-weight:600;
+font-size:.93rem;color:var(--muted);border:0;border-bottom:2px solid transparent;border-radius:0;text-decoration:none;
+transition:color .12s,border-color .12s}
+.home-tabs a:hover{color:var(--ink);background:transparent;opacity:1}
+.home-tabs a:focus-visible{outline:2px solid var(--pkd);outline-offset:2px;border-radius:4px}
+.home-tabs a[aria-current="page"]{color:var(--ink);border-bottom-color:var(--pkd)}
+.home-tabs .ct{font-size:.75rem;font-weight:600;padding:1px 7px;border-radius:99px;background:var(--soft);color:var(--muted);
+font-variant-numeric:tabular-nums}
+.home-search{position:relative;display:flex;gap:4px;align-items:center;margin:0 0 22px;background:var(--paper);
+border:1px solid var(--line);border-radius:10px;padding:3px 4px 3px 0;transition:border-color .14s,box-shadow .14s}
+.home-search:focus-within{border-color:var(--ink);box-shadow:0 0 0 3px color-mix(in srgb,var(--pk) 45%,transparent)}
+.home-search .inbox-search{flex:1 1 auto;min-width:0}
+.home-search .inbox-search svg{left:13px;width:15px;height:15px;opacity:.7}
+.home-search .inbox-search input{height:36px;padding:0 8px 0 36px;border:0;border-radius:8px;background:transparent;
+box-shadow:none;font-size:.92rem}
+.home-search .inbox-search input:focus{outline:0}
+.home-search-tools{display:flex;align-items:center;gap:2px;flex:none;padding-left:4px;border-left:1px solid var(--line)}
+.home-pop-wrap{position:relative;display:inline-flex;align-items:center}
+.home-tool-btn{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:5px;
+min-width:34px;height:32px;padding:0 8px;border:0;border-radius:7px;background:transparent;color:var(--muted);
+font-size:.78rem;font-weight:600;cursor:pointer;transition:background .12s,color .12s}
+.home-tool-btn:hover,.home-tool-btn[aria-expanded="true"]{background:var(--soft);color:var(--ink);opacity:1}
+.home-tool-btn.is-active{background:color-mix(in srgb,var(--pk) 42%,var(--paper));color:#6e1650}
+.home-tool-btn.is-active:hover{background:color-mix(in srgb,var(--pk) 56%,var(--paper));color:#6e1650}
+.home-tool-val{max-width:7.5em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.home-tool-val:empty{display:none}
+.home-tool-dot{display:none;position:absolute;top:9px;right:8px;width:6px;height:6px;border-radius:50%;background:var(--pkd)}
+.home-pop{position:absolute;right:0;top:calc(100% + 8px);z-index:30;width:228px;background:var(--paper);
+border:1px solid var(--line);border-radius:11px;padding:6px;
+box-shadow:0 10px 28px rgba(17,17,17,.12),0 1px 3px rgba(17,17,17,.06)}
+.home-pop[hidden]{display:none}
+.home-pop-head{display:flex;justify-content:space-between;align-items:center;padding:4px 8px 6px;
+font-size:.7rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.home-pop-reset{border:0;background:transparent;padding:2px 4px;font-size:.72rem;font-weight:600;color:var(--pkd);
+text-transform:none;letter-spacing:0;cursor:pointer;min-height:0}
+.home-pop-reset:hover{text-decoration:underline;opacity:1}
+.home-pop-reset[hidden]{display:none}
+.home-pop-list{display:flex;flex-direction:column;gap:1px}
+.home-opt{position:relative;display:flex;align-items:center;gap:8px;padding:7px 9px;margin:0;border-radius:7px;
+font-size:.86rem;font-weight:500;color:var(--ink);cursor:pointer;transition:background .1s}
+.home-opt:hover{background:var(--soft)}
+.home-opt input{position:absolute;opacity:0;width:1px;height:1px;margin:0;pointer-events:none}
+.home-opt::before{content:"";width:7px;height:7px;border-radius:50%;border:1.5px solid var(--line);flex:none;
+transition:border-color .1s,background .1s}
+.home-opt:has(input:checked){background:color-mix(in srgb,var(--pk) 24%,var(--paper));font-weight:600}
+.home-opt:has(input:checked)::before{border-color:var(--pkd);background:var(--pkd)}
+.home-opt:has(input:focus-visible){outline:2px solid var(--pkd);outline-offset:-2px}
+.home-opt-label{flex:1;min-width:0}
+.home-opt-ct{font-size:.74rem;font-weight:500;color:var(--muted);font-variant-numeric:tabular-nums}
+.home-pop-foot{margin-top:6px;padding-top:6px;border-top:1px solid var(--line)}
+.home-pop-go{width:100%;border:0;border-radius:7px;background:var(--ink);color:var(--on-ink);padding:7px 10px;
+font-size:.8rem;font-weight:600;text-align:center;cursor:pointer;min-height:0}
+.home-search-go{border:0;border-radius:7px;background:transparent;color:var(--muted);padding:0 11px;font-size:.82rem;
+font-weight:600;height:32px;min-height:0;transition:background .12s,color .12s}
+.home-search-go:hover{background:var(--soft);color:var(--ink);opacity:1}
+.home-search.has-criteria .home-search-go{background:var(--ink);color:var(--on-ink)}
+.home-search.has-criteria .home-search-go:hover{opacity:.88}
+.home-sec{margin:26px 0 0}
+.home-sec.is-empty{margin-top:14px}
+#home-needs{margin-top:4px}
+.home-head{position:relative;display:flex;align-items:center;gap:2px;margin:0}
+.home-h{margin:0;font-size:.74rem;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);line-height:1.2}
+.home-toggle{display:inline-flex;align-items:center;gap:6px;padding:4px 6px 4px 0;margin:0;border:0;border-radius:6px;
+background:transparent;color:inherit;font:inherit;letter-spacing:inherit;text-transform:inherit;cursor:pointer;min-height:0}
+.home-toggle:hover{color:var(--ink);opacity:1}
+.home-chev{display:inline-flex;align-items:center;color:var(--muted);opacity:.7;transition:transform .15s ease,opacity .15s}
+.home-toggle[aria-expanded="true"] .home-chev{transform:rotate(90deg);opacity:.95}
+.home-h .ct{font-size:.74rem;font-weight:600;padding:0;border-radius:0;background:transparent;color:var(--muted);
+letter-spacing:0;font-variant-numeric:tabular-nums}
+.home-sec.is-empty .home-h .ct{opacity:.65}
+#home-needs:not(.is-empty) .home-h{color:var(--ink)}
+#home-needs:not(.is-empty) .home-h .ct{padding:1px 7px;border-radius:99px;background:var(--pk);color:#111;font-weight:700}
+.home-info{display:inline-grid;place-items:center;width:24px;height:24px;padding:0;border:0;border-radius:99px;
+background:transparent;color:var(--muted);opacity:.5;cursor:pointer;min-height:0;transition:opacity .12s,background .12s,color .12s}
+.home-info:hover,.home-info:focus-visible,.home-head.tip-open .home-info{opacity:1;background:var(--soft);color:var(--ink)}
+.home-tip{position:absolute;left:0;bottom:calc(100% + 7px);z-index:25;width:max-content;max-width:min(300px,calc(100vw - 32px));
+padding:7px 11px;border-radius:8px;background:var(--ink);color:var(--on-ink);
+font:400 .78rem/1.45 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:0;text-transform:none;
+box-shadow:0 6px 20px rgba(17,17,17,.16);pointer-events:none;opacity:0;transform:translateY(2px);visibility:hidden;
+transition:opacity .12s ease,transform .12s ease,visibility 0s linear .12s}
+@media (hover:hover){.home-head:not(.tip-dismissed):hover .home-tip{opacity:1;transform:none;visibility:visible;
+transition:opacity .12s ease,transform .12s ease}}
+.home-head:not(.tip-dismissed):has(:focus-visible) .home-tip,.home-head.tip-open .home-tip{opacity:1;transform:none;
+visibility:visible;transition:opacity .12s ease,transform .12s ease}
+.home-head.tip-open .home-tip{pointer-events:auto}
+.home-body{margin-top:8px}
+.home-body[hidden]{display:none}
+.home-hint{margin:-3px 0 10px;font-size:.82rem;color:var(--muted);opacity:.88}
+.inbox-items.home-list[data-view="list"]{background:var(--paper);border:1px solid var(--line);border-radius:12px;
+box-shadow:0 1px 2px rgba(17,17,17,.03);overflow:hidden}
+.inbox-items.home-list[data-view="list"] .inbox-row{border-bottom:1px solid color-mix(in srgb,var(--line) 75%,transparent)}
+.inbox-items.home-list[data-view="list"] .inbox-row:last-child{border-bottom:0}
+.inbox-items.home-list[data-view="list"] .inbox-row.is-unread{box-shadow:none}
+.inbox-items.home-list[data-view="list"] .inbox-row:hover{background:color-mix(in srgb,var(--soft) 68%,var(--paper))}
+.inbox-items.home-list[data-view="list"] .inbox-link{padding:13px 16px 13px 6px;gap:16px}
+.inbox-items.home-list[data-view="list"] .inbox-link:focus-visible{outline:2px solid var(--pkd);outline-offset:-2px;border-radius:6px}
+.inbox-items.home-list[data-view="list"] .inbox-name{font-size:.95rem;font-weight:600;letter-spacing:-.01em}
+.inbox-items.home-list[data-view="list"] .inbox-row.is-unread .inbox-name{font-weight:700}
+.inbox-items.home-list[data-view="list"] .inbox-preview{margin-top:3px;font-size:.86rem;line-height:1.45;color:var(--muted)}
+.inbox-items.home-list[data-view="list"] .inbox-row.is-unread .inbox-preview{color:var(--muted)}
+.inbox-items.home-list[data-view="list"] .inbox-author{display:inline-block;max-width:10em;overflow:hidden;
+text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom;font-weight:600;color:var(--ink)}
+.inbox-items.home-list[data-view="list"] .inbox-pin{opacity:.3;border-color:transparent}
+.inbox-items.home-list[data-view="list"] .inbox-row:hover .inbox-pin,
+.inbox-items.home-list[data-view="list"] .inbox-pin:focus-visible,
+.inbox-items.home-list[data-view="list"] .inbox-row.is-pinned .inbox-pin{opacity:1}
+.inbox-items.home-list[data-view="list"] .inbox-pin:hover{background:var(--soft);border-color:transparent;color:var(--ink)}
+.inbox-items.home-list[data-view="list"] .inbox-row.is-pinned .inbox-pin{background:color-mix(in srgb,var(--yl) 62%,var(--paper));
+color:#6b4e00;border-color:transparent}
+.inbox-items.home-list[data-view="list"] .inbox-act{border-width:1px;font-weight:500}
+.inbox-items.home-list[data-view="list"] .inbox-act:hover{border-color:var(--line);background:var(--paper)}
+.inbox-items.home-list[data-view="list"] .badge{border:0;background:color-mix(in srgb,var(--pk) 52%,var(--paper));
+color:#6e1650;font-size:.73rem;font-weight:600;padding:2px 8px;font-variant-numeric:tabular-nums}
+.inbox-items.home-list[data-view="list"] .badge.warn{background:color-mix(in srgb,var(--yl) 65%,var(--paper));color:#6b4e00}
+.inbox-items.home-list[data-view="list"] .badge.quiet{background:transparent;border:0;padding:0;color:var(--muted);
+font-size:.75rem;font-weight:500}
+.inbox-items.home-list[data-view="list"] .badge.quiet::before{content:"·";margin-right:6px;opacity:.55}
+.inbox-items.home-list[data-view="list"] .inbox-time{font-size:.77rem;color:var(--muted);font-weight:400}
+.inbox-items.home-list[data-view="list"] .inbox-row.is-unread .inbox-time{color:var(--muted);font-weight:500}
+#home-needs .home-list{border:1px solid color-mix(in srgb,var(--pkd) 42%,var(--line));border-left:3px solid var(--pkd);
+box-shadow:0 1px 3px rgba(17,17,17,.04),0 6px 20px rgba(240,107,196,.07)}
+#home-needs .home-list .inbox-pin-form{align-items:flex-start;padding-top:9px}
+#home-needs .home-list .inbox-link{align-items:flex-start;padding:15px 16px 15px 6px}
+#home-needs .home-list .inbox-side{padding-top:1px}
+#home-needs .home-list .inbox-act-form{align-items:flex-start;padding-top:9px}
+.inbox-items.home-list[data-view="list"] .inbox-preview.needs-line{margin-top:4px;font-size:.92rem;line-height:1.5;
+color:var(--ink);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;white-space:normal}
+.inbox-items.home-list[data-view="list"] .inbox-preview.needs-line+.needs-line{margin-top:3px}
+.inbox-items.home-list[data-view="list"] .inbox-preview.needs-line .inbox-author{color:var(--muted);font-weight:600}
+.inbox-items.home-list[data-view="list"] .inbox-preview.needs-line .home-sep{color:var(--muted)}
+.inbox-items.home-list[data-view="list"] .inbox-preview.needs-line .needs-text{color:var(--ink)}
+.home-more-ct{color:var(--muted);font-size:.82rem;font-weight:500;white-space:nowrap}
+.home-empty{background:transparent;border:0;border-radius:0;padding:2px 0 4px;color:var(--muted);font-size:.88rem;line-height:1.5}
+.home-clear{background:transparent;border:0;border-left:2.5px solid var(--pk);border-radius:0;padding:2px 0 2px 12px;
 color:var(--muted);font-size:.92rem;line-height:1.5}
-.home-clear .hw{display:inline;font-size:1.2rem;color:var(--ink);margin-right:8px}
-.home-more,.home-foot a{font-size:.88rem;font-weight:600}
-.home-more{display:inline-block;margin:8px 2px 0}
-.home-foot{margin:22px 2px 0;font-size:.88rem;color:var(--muted)}
-.home-sessions{margin:20px 0 0;border:1.5px solid var(--line);border-radius:12px;background:var(--paper)}
-.home-sessions>summary{cursor:pointer;padding:11px 14px;font-weight:700;font-size:.9rem;list-style:none;border-radius:12px}
+.home-clear .hw{display:inline;font-size:1.25rem;color:var(--ink);margin-right:8px}
+.home-more,.home-foot a{font-size:.85rem;font-weight:500;color:var(--muted);text-decoration:none}
+.home-more:hover,.home-foot a:hover{color:var(--ink);text-decoration:underline;text-underline-offset:4px}
+.home-more{display:inline-block;margin:9px 2px 0}
+.home-foot{margin:24px 2px 0;font-size:.85rem;color:var(--muted)}
+.home-sessions{margin:24px 0 0;border:1px solid var(--line);border-radius:10px;background:var(--paper)}
+.home-sessions>summary{cursor:pointer;padding:11px 14px;font-weight:600;font-size:.86rem;color:var(--muted);list-style:none;
+border-radius:10px;transition:color .12s}
+.home-sessions>summary:hover,.home-sessions[open]>summary{color:var(--ink)}
 .home-sessions>summary::-webkit-details-marker{display:none}
-.home-sessions>summary::before{content:"▸";display:inline-block;margin-right:8px;transition:transform .12s}
+.home-sessions>summary::before{content:"▸";display:inline-block;margin-right:8px;transition:transform .12s;opacity:.7}
 .home-sessions[open]>summary::before{transform:rotate(90deg)}
 .home-sessions>summary:focus-visible{outline:2px solid var(--pkd);outline-offset:1px}
 .home-sessions .home-hint{margin:0 14px 8px}
-.home-sessions .home-list{border:0;border-top:1px solid var(--line);border-radius:0 0 12px 12px;box-shadow:none}
-.inbox-items.home-list[data-view="list"] .inbox-author{display:inline-block;max-width:11em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}
-.inbox-items.home-list[data-view="list"] .inbox-preview.needs-line{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;white-space:normal}
+.home-sessions .inbox-items.home-list[data-view="list"]{border:0;border-top:1px solid var(--line);border-radius:0 0 10px 10px;box-shadow:none}
 .badge.quiet{background:var(--soft);color:var(--muted);border:1px solid var(--line)}
 .inbox-row.is-archived .inbox-name{color:var(--muted)}
 .inbox-act-form{display:flex;align-items:center;padding:0 10px 0 0;flex:none}
@@ -600,20 +721,32 @@ background:transparent;color:var(--muted);cursor:pointer;opacity:0;transition:op
 .inbox-act:hover{background:var(--paper);border-color:var(--ink);color:var(--ink)}
 .inbox-act:focus-visible{outline:2px solid var(--pkd);outline-offset:1px}
 .inbox-items[data-view="grid"] .inbox-act-form{position:absolute;top:12px;right:52px;z-index:2;padding:0}
-@media (hover:none){.inbox-act{opacity:.85}}
-@media (hover:none){.inbox-pin{opacity:.8}}
+@media (hover:none){.inbox-act{opacity:.85}.inbox-pin,.inbox-items.home-list[data-view="list"] .inbox-pin{opacity:.7}}
 @media (prefers-color-scheme: dark){
 .inbox-row.is-pinned .inbox-pin{background:#524414;color:#ffe58f;border-color:#ffe58f}
-.badge.needs{background:#7c4a1d;color:#ffe4c4;border-color:#ffd6a5}}
+.badge.needs{background:#7c4a1d;color:#ffe4c4;border-color:#ffd6a5}
+.home-search:focus-within{box-shadow:0 0 0 3px color-mix(in srgb,var(--pkd) 28%,transparent)}
+.home-tool-btn.is-active,.home-tool-btn.is-active:hover{background:#47203a;color:#ffd4f1}
+.home-pop{box-shadow:0 12px 32px rgba(0,0,0,.5)}
+.home-opt:has(input:checked){background:#321b2b}
+.home-tip{background:#232323;color:#f2f2f2;border:1px solid #3a3a3a;box-shadow:0 8px 24px rgba(0,0,0,.45)}
+#home-needs .home-list{border-color:color-mix(in srgb,var(--pkd) 38%,var(--line));border-left-color:var(--pkd);
+box-shadow:0 2px 14px rgba(0,0,0,.3)}
+.inbox-items.home-list[data-view="list"] .badge{background:#47203a;color:#ffd4f1}
+.inbox-items.home-list[data-view="list"] .badge.warn{background:#423410;color:#ffe58f}
+.inbox-items.home-list[data-view="list"] .badge.quiet{background:transparent;color:var(--muted)}
+.inbox-items.home-list[data-view="list"] .inbox-row.is-pinned .inbox-pin{background:#3d3110;color:#ffe58f;border-color:transparent}}
 @media (max-width:1000px){.inbox-items[data-view="grid"]{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:640px){
-body.dash main{padding:4px 16px 40px}
+body.dash main{padding:2px 16px 40px}
 body.dash .top nav{gap:4px;flex-wrap:nowrap}.dash-who{display:none}
-body.dash .top{padding:10px 16px 2px;flex-wrap:nowrap}
-.top nav a.dash-connect-btn{min-height:40px;padding:0 12px;margin-right:4px}
-.dash-head{margin:14px 0 14px;align-items:center;gap:10px}
-.dash-head h1{font-size:1.85rem}
-.dash-create-btn{padding:8px 14px;min-height:44px;font-size:.9rem}
+body.dash .top{padding:8px 16px 2px;flex-wrap:nowrap}
+body.dash .brand{font-size:26px;min-height:40px}
+.top nav a.dash-connect-btn{min-height:38px;padding:0 11px;margin-right:2px;font-size:.82rem}
+.dash-head{margin:6px 0 10px;align-items:center;gap:8px;flex-wrap:nowrap}
+.dash-head .hw{font-size:1.05rem;line-height:1.1}
+.dash-head h1{font-size:1.5rem;white-space:nowrap}
+.dash-create-btn{padding:0 13px;min-height:44px;font-size:.86rem;gap:5px}
 .inbox-controls{gap:8px}
 .inbox-search{flex:1 1 100%}
 .inbox-search input{height:44px}
@@ -627,22 +760,55 @@ body.dash .top{padding:10px 16px 2px;flex-wrap:nowrap}
 .inbox-pin{width:44px;height:44px}
 .inbox-act-form{padding:0 4px 0 0}
 .inbox-act{min-height:44px;min-width:44px;padding:4px 6px;font-size:.76rem;opacity:.9}
-.home-hint{display:none}
-.home-sec{margin-top:14px}
-.home-search{margin-bottom:2px}
-.inbox-items.home-list[data-view="list"] .inbox-link{gap:2px;padding:8px 6px 8px 2px}
-.inbox-items.home-list[data-view="list"] .inbox-top{gap:3px 6px}
-.inbox-items.home-list[data-view="list"] .inbox-name{-webkit-line-clamp:1}
-.inbox-items.home-list[data-view="list"] .inbox-preview{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;white-space:normal}
-.inbox-items.home-list[data-view="list"] .inbox-side{justify-content:flex-start;gap:8px}
-.inbox-items.home-list[data-view="list"] .inbox-arrow{display:none}
-.home-tabs a{min-height:44px}
-.home-search .inbox-search input{height:44px}
 .inbox-items[data-view="list"] .inbox-link{flex-direction:column;align-items:stretch;gap:6px;padding:11px 12px 11px 4px}
 .inbox-items[data-view="list"] .inbox-top{flex-wrap:wrap;gap:4px 6px}
 .inbox-items[data-view="list"] .inbox-name{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;
 -webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;flex:1 1 auto}
 .inbox-items[data-view="list"] .inbox-side{justify-content:space-between;gap:8px}
+.home-tabs{gap:20px;margin:0 0 12px}
+.home-tabs a{min-height:44px;padding:8px 2px}
+.home-search{margin:0 0 14px;padding:2px 3px 2px 0;gap:2px}
+.home-search .inbox-search svg{left:11px}
+.home-search .inbox-search input{height:44px;padding:0 4px 0 33px}
+.home-search-tools{gap:0;padding-left:2px}
+.home-pop-wrap{position:static}
+.home-tool-btn{min-width:40px;height:44px;min-height:44px;padding:0}
+.home-tool-val{display:none}
+.home-tool-btn.is-active .home-tool-dot{display:block}
+.home-pop{right:0;left:auto;width:min(260px,100%)}
+.home-opt{min-height:42px;padding:8px 10px}
+.home-pop-go{min-height:42px}
+.home-search-go{height:44px;min-height:44px;padding:0 10px;font-size:.82rem}
+.home-hint{display:none}
+.home-sec{margin-top:20px}
+.home-sec.is-empty{margin-top:12px}
+#home-needs{margin-top:2px}
+.home-toggle{min-height:38px;padding:6px 6px 6px 0}
+.home-info{width:36px;height:36px;min-height:36px;margin:-4px 0;opacity:.72}
+.home-body{margin-top:6px}
+.inbox-items.home-list[data-view="list"] .inbox-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;
+grid-template-rows:auto 44px;align-items:center}
+.inbox-items.home-list[data-view="list"] .inbox-link{grid-column:1 / -1;grid-row:1 / 3;display:flex;
+flex-direction:column;justify-content:space-between;align-items:stretch;gap:2px;padding:12px 14px 0 14px}
+#home-needs .home-list .inbox-link{align-items:stretch;padding:13px 14px 0 14px}
+#home-needs .home-list .inbox-side{padding-top:0}
+.inbox-items.home-list[data-view="list"] .inbox-top{flex-wrap:nowrap;align-items:baseline;gap:6px;min-width:0}
+.inbox-items.home-list[data-view="list"] .inbox-name{display:block;white-space:nowrap;overflow:hidden;
+text-overflow:ellipsis;flex:0 1 auto;min-width:0}
+.inbox-items.home-list[data-view="list"] .inbox-tags{flex:none;white-space:nowrap}
+.inbox-items.home-list[data-view="list"] .inbox-preview{margin-top:4px;display:-webkit-box;-webkit-box-orient:vertical;
+-webkit-line-clamp:2;overflow:hidden;white-space:normal}
+.inbox-items.home-list[data-view="list"] .inbox-preview.needs-line{font-size:.9rem;line-height:1.45}
+.inbox-items.home-list[data-view="list"] .inbox-author{max-width:8.5em}
+.inbox-items.home-list[data-view="list"] .inbox-side{justify-content:flex-start;gap:8px;min-height:44px;
+padding:0 116px 0 0;flex-wrap:nowrap;white-space:nowrap}
+.inbox-items.home-list[data-view="list"] .inbox-arrow{display:none}
+.inbox-items.home-list[data-view="list"] .inbox-pin-form,
+#home-needs .home-list .inbox-pin-form{grid-column:2;grid-row:2;align-items:center;padding:0;z-index:2}
+.inbox-items.home-list[data-view="list"] .inbox-act-form,
+#home-needs .home-list .inbox-act-form{grid-column:3;grid-row:2;align-items:center;padding:0 6px 0 0;z-index:2}
+.inbox-items.home-list[data-view="list"] .inbox-pin{width:44px;height:44px;opacity:.65}
+.inbox-items.home-list[data-view="list"] .inbox-act{min-height:44px;min-width:44px;padding:0 10px;font-size:.78rem;opacity:.82}
 .inbox-items[data-view="grid"]{grid-template-columns:minmax(0,1fr);gap:14px}
 .inbox-items[data-view="grid"] .inbox-link{min-height:0}
 .inbox-items[data-view="grid"] .inbox-pin-form{top:6px;right:6px}}
@@ -682,6 +848,161 @@ GRID_ICON = (
     '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/>'
     '<rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>'
 )
+FILTER_ICON = (
+    '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" '
+    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    '<path d="M3 6h18M7 12h10M10 18h4"/></svg>'
+)
+SORT_ICON = (
+    '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" '
+    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    '<path d="m3 8 4-4 4 4M7 4v16M21 16l-4 4-4-4M17 20V4"/></svg>'
+)
+INFO_ICON = (
+    '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" '
+    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    '<circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>'
+)
+CHEVRON_ICON = (
+    '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" '
+    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>'
+)
+
+HOME_JS = """
+document.documentElement.classList.add('js');
+(function () {
+  var panel = document.getElementById('panel-home');
+  if (!panel) return;
+
+  panel.querySelectorAll('.home-toggle[aria-controls]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var body = document.getElementById(btn.getAttribute('aria-controls') || '');
+      if (!body) return;
+      var open = btn.getAttribute('aria-expanded') !== 'true';
+      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      body.hidden = !open;
+    });
+  });
+
+  var heads = Array.prototype.slice.call(panel.querySelectorAll('.home-head'));
+  function closeTips(except) {
+    heads.forEach(function (h) {
+      if (h === except) return;
+      h.classList.remove('tip-open');
+      var info = h.querySelector('.home-info');
+      if (info) info.setAttribute('aria-expanded', 'false');
+    });
+  }
+  heads.forEach(function (head) {
+    var info = head.querySelector('.home-info');
+    if (info) {
+      info.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        var open = !head.classList.contains('tip-open');
+        closeTips(head);
+        closePops();
+        head.classList.remove('tip-dismissed');
+        head.classList.toggle('tip-open', open);
+        info.setAttribute('aria-expanded', open ? 'true' : 'false');
+      });
+    }
+    head.addEventListener('mouseleave', function () { head.classList.remove('tip-dismissed'); });
+    head.addEventListener('focusout', function (ev) {
+      if (!head.contains(ev.relatedTarget)) {
+        head.classList.remove('tip-dismissed');
+      }
+    });
+  });
+
+  var form = document.getElementById('home-search');
+  var popBtns = form ? Array.prototype.slice.call(form.querySelectorAll('.home-tool-btn[aria-controls]')) : [];
+  function closePops(exceptBtn) {
+    popBtns.forEach(function (btn) {
+      if (btn === exceptBtn) return;
+      var pop = document.getElementById(btn.getAttribute('aria-controls') || '');
+      btn.setAttribute('aria-expanded', 'false');
+      if (pop) pop.hidden = true;
+    });
+  }
+  function syncTools() {
+    if (!form) return;
+    var fIn = form.querySelector('input[name="filter"]:checked');
+    var sIn = form.querySelector('input[name="sort"]:checked');
+    var fVal = fIn ? fIn.value : 'all';
+    var sVal = sIn ? sIn.value : 'recent';
+    var fBtn = document.getElementById('home-filter-btn');
+    var sBtn = document.getElementById('home-sort-btn');
+    function paint(btn, active, base, checkedInput, resetKey) {
+      if (!btn) return;
+      var labelEl = checkedInput && checkedInput.parentElement && checkedInput.parentElement.querySelector('.home-opt-label');
+      var text = active && labelEl ? labelEl.textContent : '';
+      btn.classList.toggle('is-active', active);
+      var valEl = btn.querySelector('.home-tool-val');
+      if (valEl) valEl.textContent = text;
+      var full = active && text ? base + ': ' + text : base;
+      btn.setAttribute('aria-label', full);
+      btn.title = full;
+      var reset = form.querySelector('[data-reset="' + resetKey + '"]');
+      if (reset) reset.hidden = !active;
+    }
+    paint(fBtn, fVal !== 'all', 'Filter rooms', fIn, 'filter');
+    paint(sBtn, sVal !== 'recent', 'Sort rooms', sIn, 'sort');
+    form.classList.toggle('has-criteria', fVal !== 'all' || sVal !== 'recent');
+  }
+  popBtns.forEach(function (btn) {
+    btn.addEventListener('click', function (ev) {
+      ev.stopPropagation();
+      var pop = document.getElementById(btn.getAttribute('aria-controls') || '');
+      if (!pop) return;
+      var open = pop.hidden;
+      closePops(btn);
+      closeTips();
+      pop.hidden = !open;
+      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    });
+  });
+  if (form) {
+    form.addEventListener('change', syncTools);
+    form.querySelectorAll('[data-reset]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var key = btn.getAttribute('data-reset');
+        var def = key === 'filter' ? 'all' : 'recent';
+        var inp = form.querySelector('input[name="' + key + '"][value="' + def + '"]');
+        if (inp) { inp.checked = true; syncTools(); }
+      });
+    });
+    var qInp = form.querySelector('input[type="search"]');
+    if (qInp) qInp.addEventListener('focus', function () { closePops(); });
+    syncTools();
+  }
+
+  document.addEventListener('click', function (ev) {
+    if (!ev.target.closest || !ev.target.closest('.home-head')) closeTips();
+    if (!ev.target.closest || !ev.target.closest('.home-pop-wrap')) closePops();
+  });
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key !== 'Escape') return;
+    if (location.hash === '#new-room' || location.hash === '#connect') {
+      location.hash = '';
+      return;
+    }
+    var activePop = form && form.querySelector('.home-pop:not([hidden])');
+    if (activePop) {
+      var owner = form.querySelector('[aria-controls="' + activePop.id + '"]');
+      closePops();
+      if (owner && activePop.contains(document.activeElement)) owner.focus();
+    }
+    heads.forEach(function (h) {
+      if (h.classList.contains('tip-open') || h.matches(':hover') || h.contains(document.activeElement)) {
+        h.classList.remove('tip-open');
+        h.classList.add('tip-dismissed');
+        var info = h.querySelector('.home-info');
+        if (info) info.setAttribute('aria-expanded', 'false');
+      }
+    });
+  });
+})();
+"""
 
 INBOX_JS = """
 document.documentElement.classList.add('js');
@@ -1890,7 +2211,7 @@ def register_web(mcp: FastMCP, app: App) -> None:
     async def home(request: Request) -> Response:
         return landing(request)
 
-    def render_home(home: dict[str, Any], now: int, csrf: str) -> str:
+    def render_home(home: dict[str, Any], now: int, csrf: str, counts: dict[str, int] | None = None) -> str:
         """The personal Home panel: Needs you, Favorites, Recent, collapsed agent sessions."""
 
         def row(r: dict[str, Any], kind: str) -> str:
@@ -1903,8 +2224,6 @@ def register_web(mcp: FastMCP, app: App) -> None:
             if r["archived"]:
                 cls.append("is-archived")
             tags: list[str] = []
-            if kind == "needs":
-                tags.append('<span class="badge needs">Needs you</span>')
             if r["archived"]:
                 tags.append('<span class="badge quiet">archived</span>')
             if r["is_session"]:
@@ -1916,14 +2235,30 @@ def register_web(mcp: FastMCP, app: App) -> None:
                 lines: list[str] = []
                 mention = r["latest_mention"]
                 if mention:
-                    more = f" (+{r['unread_mentions'] - 1} more)" if r["unread_mentions"] > 1 else ""
+                    more = (
+                        f' <span class="home-more-ct">+{r["unread_mentions"] - 1} more</span>'
+                        if r["unread_mentions"] > 1
+                        else ""
+                    )
                     lines.append(
-                        f'<span class="inbox-author">{e(mention["author_short"])}</span> mentioned you: '
-                        f'{e(mention["preview"])}{e(more)}'
+                        f'<span class="inbox-author">{e(mention["author_short"])}</span>'
+                        '<span class="sr-only"> mentioned you</span>'
+                        '<span class="home-sep" aria-hidden="true">: </span>'
+                        f'<span class="needs-text">{e(mention["preview"])}</span>{more}'
                     )
                 for a in r["needs_you_agents"][:2]:
-                    note = f': {e(a["note"])}' if a["note"] else ""
-                    lines.append(f'<span class="inbox-author">{e(a["agent"])}</span> needs you{note}')
+                    if a["note"]:
+                        lines.append(
+                            f'<span class="inbox-author">{e(a["agent"])}</span>'
+                            '<span class="sr-only"> needs you</span>'
+                            '<span class="home-sep" aria-hidden="true">: </span>'
+                            f'<span class="needs-text">{e(a["note"])}</span>'
+                        )
+                    else:
+                        lines.append(
+                            f'<span class="inbox-author">{e(a["agent"])}</span> '
+                            '<span class="needs-text">needs you</span>'
+                        )
                 preview_html = "".join(f'<div class="inbox-preview needs-line">{x}</div>' for x in lines)
                 at = r["needs_you_at"] or r["activity_at"]
             else:
@@ -1952,44 +2287,110 @@ def register_web(mcp: FastMCP, app: App) -> None:
                 + "</li>"
             )
 
-        def section(key: str, title: str, count: int | None, body_html: str, hint: str = "") -> str:
-            ct = f'<span class="ct">{count}</span>' if count else ""
-            sub = f'<p class="home-hint">{e(hint)}</p>' if hint else ""
+        def section(key: str, title: str, count: int, body_html: str, tip: str) -> str:
+            is_open = count > 0
+            sec_cls = "home-sec" if is_open else "home-sec is-empty"
+            expanded = "true" if is_open else "false"
+            hidden_attr = "" if is_open else " hidden"
             return (
-                f'<section class="home-sec" id="home-{key}" aria-labelledby="home-{key}-h">'
-                f'<h2 class="home-h" id="home-{key}-h">{e(title)}{ct}</h2>{sub}{body_html}</section>'
+                f'<section class="{sec_cls}" id="home-{key}" aria-labelledby="home-{key}-h">'
+                '<div class="home-head">'
+                f'<h2 class="home-h" id="home-{key}-h">'
+                f'<button type="button" class="home-toggle" aria-expanded="{expanded}"'
+                f' aria-controls="home-{key}-body" aria-describedby="home-{key}-tip">'
+                f'<span class="home-chev" aria-hidden="true">{CHEVRON_ICON}</span>'
+                f'<span>{e(title)}</span><span class="ct">{count}</span></button></h2>'
+                f'<button type="button" class="home-info" aria-label="About {e(title)}"'
+                f' aria-expanded="false" aria-describedby="home-{key}-tip">{INFO_ICON}</button>'
+                f'<span class="home-tip" id="home-{key}-tip" role="tooltip">{e(tip)}</span>'
+                '</div>'
+                f'<div class="home-body" id="home-{key}-body"{hidden_attr}>{body_html}</div>'
+                '</section>'
             )
 
         def lst(rows: list[str]) -> str:
             return f'<ul class="inbox-items home-list" data-view="list">{"".join(rows)}</ul>'
 
+        has_archived = (counts["archived"] if counts else home["archived_count"]) > 0
+        filter_opts = [
+            ("all", "All"),
+            ("unread", "Unread"),
+            ("needs_you", "Needs you"),
+            ("pinned", "Pinned"),
+            ("paused", "Paused"),
+        ]
+        if has_archived:
+            filter_opts.append(("archived", "Archived"))
+        filter_rows = "".join(
+            f'<label class="home-opt"><input type="radio" name="filter" value="{val}"'
+            + (" checked" if val == "all" else "")
+            + f'><span class="home-opt-label">{e(label)}</span>'
+            + (f'<span class="home-opt-ct">{counts[val]}</span>' if counts and val in counts else "")
+            + "</label>"
+            for val, label in filter_opts
+        )
+        sort_opts = [
+            ("recent", "Latest activity"),
+            ("created", "Newest created"),
+            ("name", "Alphabetical"),
+            ("unread", "Most unread"),
+        ]
+        sort_rows = "".join(
+            f'<label class="home-opt"><input type="radio" name="sort" value="{val}"'
+            + (" checked" if val == "recent" else "")
+            + f'><span class="home-opt-label">{e(label)}</span></label>'
+            for val, label in sort_opts
+        )
+
         parts: list[str] = [
-            '<form method="get" action="/rooms" class="home-search" role="search">'
+            '<form method="get" action="/rooms" class="home-search" id="home-search" role="search">'
             '<input type="hidden" name="tab" value="all">'
             f'<div class="inbox-search">{SEARCH_ICON}'
             '<input type="search" name="q" maxlength="80" placeholder="Search all rooms…"'
             ' autocomplete="off" aria-label="Search all rooms"></div>'
-            '<button type="submit" class="ghost sm">Search</button></form>'
+            '<div class="home-search-tools">'
+            '<div class="home-pop-wrap">'
+            '<button type="button" class="home-tool-btn" id="home-filter-btn" aria-haspopup="true"'
+            ' aria-expanded="false" aria-controls="home-filter-pop" aria-label="Filter rooms" title="Filter rooms">'
+            f'{FILTER_ICON}<span class="home-tool-val" aria-hidden="true"></span>'
+            '<span class="home-tool-dot" aria-hidden="true"></span></button>'
+            '<div class="home-pop" id="home-filter-pop" role="region" aria-label="Filter rooms" hidden>'
+            '<div class="home-pop-head"><span>Filter</span>'
+            '<button type="button" class="home-pop-reset" data-reset="filter" hidden>Reset</button></div>'
+            f'<div class="home-pop-list" role="radiogroup" aria-label="Filter rooms">{filter_rows}</div>'
+            '<div class="home-pop-foot"><button type="submit" class="home-pop-go">Show in All rooms</button></div>'
+            '</div></div>'
+            '<div class="home-pop-wrap">'
+            '<button type="button" class="home-tool-btn" id="home-sort-btn" aria-haspopup="true"'
+            ' aria-expanded="false" aria-controls="home-sort-pop" aria-label="Sort rooms" title="Sort rooms">'
+            f'{SORT_ICON}<span class="home-tool-val" aria-hidden="true"></span>'
+            '<span class="home-tool-dot" aria-hidden="true"></span></button>'
+            '<div class="home-pop" id="home-sort-pop" role="region" aria-label="Sort rooms" hidden>'
+            '<div class="home-pop-head"><span>Sort</span>'
+            '<button type="button" class="home-pop-reset" data-reset="sort" hidden>Reset</button></div>'
+            f'<div class="home-pop-list" role="radiogroup" aria-label="Sort rooms">{sort_rows}</div>'
+            '<div class="home-pop-foot"><button type="submit" class="home-pop-go">Show in All rooms</button></div>'
+            '</div></div>'
+            '<button type="submit" class="home-search-go" id="home-search-go">Search</button>'
+            '</div></form>'
         ]
 
         needs = home["needs_you"]
-        if needs:
-            parts.append(
-                section(
-                    "needs",
-                    "Needs you",
-                    len(needs),
-                    lst([row(r, "needs") for r in needs]),
-                    "Unread @mentions and agent requests, archived or not.",
-                )
+        needs_body = (
+            lst([row(r, "needs") for r in needs])
+            if needs
+            else '<div class="home-clear" role="status"><span class="hw">All clear</span>'
+            "Nobody is waiting on you right now.</div>"
+        )
+        parts.append(
+            section(
+                "needs",
+                "Needs you",
+                len(needs),
+                needs_body,
+                "Unread @mentions and agent requests, archived or not.",
             )
-        else:
-            parts.append(
-                '<section class="home-sec" id="home-needs" aria-labelledby="home-needs-h">'
-                '<h2 class="home-h" id="home-needs-h">Needs you</h2>'
-                '<div class="home-clear" role="status"><span class="hw">All clear</span>'
-                "Nobody is waiting on you right now.</div></section>"
-            )
+        )
 
         favs = home["favorites"]
         if favs:
@@ -2000,49 +2401,42 @@ def register_web(mcp: FastMCP, app: App) -> None:
                 if more
                 else ""
             )
-            parts.append(section("favorites", "Favorites", len(favs), lst([row(r, "fav") for r in favs]) + more_html))
+            favs_body = lst([row(r, "fav") for r in favs]) + more_html
         else:
-            parts.append(
-                section(
-                    "favorites",
-                    "Favorites",
-                    None,
-                    '<div class="home-empty">Pin the rooms you use every day with the pin icon and they stay here.</div>',
-                )
+            favs_body = '<div class="home-empty">Pin the rooms you use every day with the pin icon and they stay here.</div>'
+        parts.append(
+            section(
+                "favorites",
+                "Favorites",
+                len(favs),
+                favs_body,
+                "Pinned rooms you keep close. Pin any room to add it here.",
             )
+        )
 
         recent = home["recent"]
         if recent:
-            parts.append(
-                section(
-                    "recent",
-                    "Recent",
-                    len(recent),
-                    lst([row(r, "recent") for r in recent]),
-                    "Rooms you opened yourself, newest first.",
-                )
-            )
+            recent_body = lst([row(r, "recent") for r in recent])
         elif not home["has_visit_history"]:
-            parts.append(
-                section(
-                    "recent",
-                    "Recent",
-                    None,
-                    '<div class="home-empty">Rooms you open will show up here. We only count rooms you open '
-                    "yourself, so this starts empty and fills in as you go. Your older read history is not "
-                    "used, because it cannot tell you from an agent.</div>",
-                )
+            recent_body = (
+                '<div class="home-empty">Rooms you open will show up here. We only count rooms you open '
+                "yourself, so this starts empty and fills in as you go. Your older read history is not "
+                "used, because it cannot tell you from an agent.</div>"
             )
         else:
-            parts.append(
-                section(
-                    "recent",
-                    "Recent",
-                    None,
-                    '<div class="home-empty">Nothing else recent. The rooms you opened lately are shown above '
-                    "or archived.</div>",
-                )
+            recent_body = (
+                '<div class="home-empty">Nothing else recent. The rooms you opened lately are shown above '
+                "or archived.</div>"
             )
+        parts.append(
+            section(
+                "recent",
+                "Recent",
+                len(recent),
+                recent_body,
+                "Rooms you opened yourself, newest first.",
+            )
+        )
 
         sessions = home["sessions"]
         if sessions:
@@ -2351,7 +2745,7 @@ def register_web(mcp: FastMCP, app: App) -> None:
             "</div>"
             + tabs_html
             + (
-                f'<section id="panel-home" aria-label="Home">{render_home(home, now, csrf)}</section>'
+                f'<section id="panel-home" aria-label="Home">{render_home(home, now, csrf, counts)}</section>'
                 if tab == "home" and home
                 else (
                     '<section id="panel-all" aria-label="All rooms">'
@@ -2366,7 +2760,11 @@ def register_web(mcp: FastMCP, app: App) -> None:
             )
             + new_room
             + connect
-            + (f'<script nonce="{request.state.nonce}">{INBOX_JS}</script>' if tab == "all" else "")
+            + (
+                f'<script nonce="{request.state.nonce}">{INBOX_JS}</script>'
+                if tab == "all"
+                else (f'<script nonce="{request.state.nonce}">{HOME_JS}</script>' if home else "")
+            )
             + f'<script nonce="{request.state.nonce}">{PAGESHOW_JS}</script>'
         )
         name = str(user["name"] or "")
