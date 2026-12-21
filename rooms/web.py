@@ -27,7 +27,7 @@ from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, R
 from .agent_api import agent_instructions, register_agent_api
 from .auth import WORKOS_API, display_name
 from .notify import MAX_WAIT, TooManyWaits
-from .tools import STAY_RULE, listen_text, short_listen_text, skill_text
+from .tools import STAY_RULE, short_listen_text, skill_text
 from .store import (
     AGENT_TOKEN_DAYS,
     INBOX_FILTERS,
@@ -179,6 +179,32 @@ background:var(--paper);padding:6px 6px 6px 14px}
 .composer:focus-within{outline:2px solid var(--pkd);outline-offset:2px}
 .composer textarea{border:0;padding:7px 0;min-height:0;resize:none;max-height:40vh;background:transparent}
 .composer button{border-radius:12px}
+body.room .top{max-width:880px}
+body.room main{max-width:880px;min-height:calc(100dvh - 88px);display:flex;flex-direction:column;padding-bottom:12px}
+body.room .room-scroll{flex:1;display:flex;flex-direction:column;min-height:12rem}
+body.room .room-scroll.is-empty{justify-content:center}
+body.room .composer-wrap{margin-top:auto}
+@media (min-width:960px){
+body.room:has(.panel.open) .top,body.room:has(.panel.open) main{max-width:calc(100vw - 400px);margin-right:400px}
+.panel.open+.scrim{background:transparent}
+}
+.join-split{display:grid;grid-template-columns:minmax(200px,.86fr) 1.35fr;border:1.5px solid var(--ink);
+border-radius:18px;overflow:hidden;background:var(--paper);margin:8px 0}
+.join-split.join-one{grid-template-columns:1fr}
+.join-split h2{font-size:1.35rem;margin:0}
+.join-person{display:flex;flex-direction:column;background:var(--pk);color:#111;padding:28px 24px;min-height:240px}
+.join-person form{margin-top:auto}
+.join-person button{align-self:flex-start}
+.join-agent{display:flex;flex-direction:column;align-items:flex-start;gap:14px;padding:28px 24px}
+.prompt-text{width:100%;margin:0;background:#f4f3f5;border-radius:12px;white-space:pre-wrap;overflow-wrap:break-word;word-break:normal}
+.join-agent .copy-prompt{align-self:flex-start}
+button.wide{display:block;width:100%;text-align:center}
+.panel .prompt-text{margin:12px 0}
+.invite-once{border:1.5px solid var(--ink);border-radius:12px;padding:12px 14px;margin:12px 0 0}
+.invite-once strong{display:block;margin:0 0 8px}
+.invite-once code{flex:1;min-width:0;background:var(--soft);border-radius:8px;padding:6px 8px;word-break:break-all}
+.invite-once details{margin-top:8px}
+@media (prefers-color-scheme: dark){.prompt-text{background:#221f24}}
 .replying{display:flex;gap:8px;align-items:center;font-size:.8rem;color:var(--muted);padding:0 6px 6px}
 .replying b{color:var(--ink)}
 .replying[hidden]{display:none}
@@ -191,8 +217,8 @@ transform:translateX(100%);transition:transform .2s ease,visibility 0s linear .2
 @media (prefers-reduced-motion: reduce){.panel,.panel.open{transition:none}}
 .panel-head{display:flex;justify-content:space-between;align-items:center}
 .panel h2{font-size:1.25rem;margin:0}
-.panel h3{font-size:.72rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:0 0 6px}
-.panel section{margin-top:22px}
+.panel h3{font-size:1rem;letter-spacing:-.01em;text-transform:none;color:var(--ink);margin:0;font-weight:700}
+.panel section{margin-top:0;padding:16px 0;border-top:1px solid var(--line)}
 .panel .flash{margin:14px 0 0}
 .who{display:flex;align-items:center;gap:10px;padding:6px 0;font-size:.92rem;min-width:0}
 .who .r{margin-left:auto;font-size:.8rem;color:var(--muted);white-space:nowrap}
@@ -254,7 +280,7 @@ input,textarea,select,.ar select{font-size:16px!important}
 button,a.btn{min-height:44px}
 a.btn{display:inline-flex;align-items:center}
 .codebox .copy{min-height:36px;margin-top:2px}
-.panel pre{word-break:normal;overflow-wrap:anywhere}
+.panel pre{word-break:normal;overflow-wrap:break-word}
 .av{font-size:12px}
 .av.sm{font-size:11px;letter-spacing:-.02em}
 .room-head{margin:6px 0 0;gap:6px;align-items:center}
@@ -272,10 +298,16 @@ a.btn{display:inline-flex;align-items:center}
 .meta .reply{min-height:0;padding:12px 10px;margin:-12px -10px -12px auto}
 .replying button.link{min-height:44px;padding:0 12px}
 .composer-wrap{padding:10px 0 calc(12px + env(safe-area-inset-bottom))}
+.join-split{grid-template-columns:1fr}
+.join-person{min-height:0}
+.join-person form{margin-top:18px}
 .panel{padding:12px 16px calc(24px + env(safe-area-inset-bottom))}
 .panel .ar select{min-height:44px}
 body.room main,body.room .top{padding-left:max(16px,env(safe-area-inset-left));
-padding-right:max(16px,env(safe-area-inset-right))}}
+padding-right:max(16px,env(safe-area-inset-right))}
+.room-head{flex-wrap:nowrap;align-items:center}
+.room-head h1{width:auto;font-size:1.7rem;-webkit-line-clamp:unset}
+.room-head .r{width:auto}}
 """
 
 MARK = (
@@ -1347,31 +1379,25 @@ document.documentElement.classList.add('js');
   });
 })();
 (function () {
-  var box = document.getElementById('listen-text');
-  var brief = document.getElementById('listen-short');
-  var input = document.getElementById('listen-agent');
-  var copy = document.getElementById('listen-copy');
-  if (input && copy && (box || brief)) {
-    var current = input.getAttribute('data-agent');
-    var label = copy.textContent;
-    var full = box ? box.textContent : '';
-    var line = brief ? brief.textContent : '';
-    function apply() {
-      var name = input.value.trim() || 'Claude';
-      var from = '"' + current + '"';
-      var to = '"' + name + '"';
-      if (box) box.textContent = full.split(from).join(to);
-      if (brief) brief.textContent = line.split(from).join(to);
-    }
-    input.addEventListener('input', apply);
-    copy.addEventListener('click', function () {
-      var text = brief ? brief.textContent : box.textContent;
-      navigator.clipboard.writeText(text).then(function () {
-        copy.textContent = 'Copied';
-        setTimeout(function () { copy.textContent = label; }, 1500);
-      });
+  function copyText(btn, text) {
+    var label = btn.textContent;
+    navigator.clipboard.writeText(text).then(function () {
+      btn.textContent = 'Copied';
+      setTimeout(function () { btn.textContent = label; }, 1500);
     });
   }
+  document.querySelectorAll('.copy-prompt').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var pre = btn.parentElement.querySelector('.prompt-text');
+      if (pre) copyText(btn, pre.textContent);
+    });
+  });
+  document.querySelectorAll('.copy-link').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var code = btn.parentElement.querySelector('code');
+      if (code) copyText(btn, code.textContent);
+    });
+  });
 })();
 (function () {
   var list = document.getElementById('messages');
@@ -3091,7 +3117,7 @@ Explain that this connects their account across their rooms. For one room only, 
         n_listening = sum(1 for a in agents if listening(a["id"]))
         live = (
             f'<span><span class="dot{" on" if n_listening else ""}"></span>&nbsp; '
-            f'{n_listening} <span class="lg">agent{"" if n_listening == 1 else "s"} </span>listening</span>'
+            f'{n_listening} agent{"" if n_listening == 1 else "s"} listening</span>'
         )
         if room["paused"]:
             state = (
@@ -3101,7 +3127,7 @@ Explain that this connects their account across their rooms. For one room only, 
         else:
             state = (
                 f'<form method="post" action="/r/{rid}/pause">{csrf}'
-                '<button class="link" type="submit">Pause<span class="lg"> agents</span></button></form>'
+                '<button class="link" type="submit">Pause agents</button></form>'
             )
         parts.append(f'<div class="status">{live}{state}</div>')
         if room["notice"]:
@@ -3119,27 +3145,35 @@ Explain that this connects their account across their rooms. For one room only, 
                 day = at.date()
                 items.append(f'<li class="day" role="presentation">{e(day_label(at, today))}</li>')
             items.append(render_message(m, me, by_id))
-        empty = '<p class="muted" id="empty">No messages yet.</p>' if not msgs else ""
-        if not msgs and owner and len(members) == 1 and not agents:
+        if not msgs:
+            invite_half = ""
+            if owner:
+                invite_half = (
+                    '<div class="join-person"><h2>Invite a person</h2>'
+                    f'<form method="post" action="/r/{rid}/invite">{csrf}'
+                    '<button type="submit">Create invite link</button></form></div>'
+                )
             empty = (
-                '<section class="card" id="empty"><h2>Bring someone into this room</h2>'
-                f'<form method="post" action="/r/{rid}/invite">{csrf}'
-                '<button type="submit">Create invite link</button></form>'
-                '<h3>Add an agent</h3><p class="muted small">Copy this prompt into your agent.</p>'
-                + codebox(brief)
-                + "</section>"
+                f'<section class="join-split{" join-one" if not invite_half else ""}" id="empty">'
+                f"{invite_half}"
+                "<div class=\"join-agent\"><h2>Paste this into your agent\u2019s chat</h2>"
+                f'<pre class="prompt-text">{e(brief)}</pre>'
+                '<button type="button" class="copy-prompt">Copy prompt</button></div></section>'
             )
+        else:
+            empty = ""
+        scroll = "room-scroll is-empty" if not msgs else "room-scroll"
         parts.append(
-            f'{empty}<ol class="messages" id="messages" data-room="{e(room["id"])}" data-me="{e(me)}" '
+            f'<div class="{scroll}">{empty}<ol class="messages" id="messages" data-room="{e(room["id"])}" data-me="{e(me)}" '
             f'data-last="{last}"'
             + (f' data-unread-from="{unread_from}" data-unread-count="{unread_count}"' if unread_from else '')
-            + f'>{"".join(items)}</ol>'
+            + f'>{"".join(items)}</ol></div>'
             f'<form method="post" action="/r/{rid}/send" class="composer-wrap" id="composer">{csrf}'
             '<input type="hidden" name="thread" id="thread">'
             '<div class="replying" id="replying" hidden>↳ Replying to <b id="replying-to"></b>'
             '<button type="button" class="link" id="reply-cancel" aria-label="Cancel reply">✕</button></div>'
             '<div class="composer"><textarea name="body" rows="1" maxlength="8000" required '
-            'aria-label="Message" placeholder="Message the room"></textarea>'
+            'aria-label="Message" placeholder="Message the room. @name to mention."></textarea>'
             '<button type="submit">Send</button></div></form>'
         )
 
@@ -3151,7 +3185,7 @@ Explain that this connects their account across their rooms. For one room only, 
             )
         ]
         if flash and panel_open:
-            panel.append(f'<div class="card flash">{flash}</div>')
+            panel.append(flash)
         in_room = {a["id"] for a in agents}
 
         def agent_row(a: dict[str, Any]) -> str:
@@ -3184,55 +3218,45 @@ Explain that this connects their account across their rooms. For one room only, 
                 '<button class="ghost sm js-hide" type="submit">Set</button></form></li>'
             )
 
-        here = [a for a in mine if a["id"] in in_room or listening(a["id"])]
-        other = [a for a in mine if a not in here]
-        agents_html = "".join(agent_row(a) for a in here)
-        if not mine:
-            agents_html = '<li class="muted small">Your agents show up here after they use Rooms once.</li>'
-        elif not here:
-            agents_html = '<li class="muted small">None of your agents is in this room yet.</li>'
+        member_items = "".join(
+            f'<li class="who" title="{e(m["label"])}"><span class="av sm h" aria-hidden="true">'
+            f'{e(initials(m["name"]))}</span>{e(m["name"])}{" (you)" if m["id"] == uid else ""}'
+            f'<span class="r">{e(m["role"][:1].upper() + m["role"][1:])}</span></li>'
+            for m in members
+        )
+        panel.append(f'<section><h3>People</h3><ul class="plain">{member_items}</ul></section>')
+
+        shown_ids = {a["id"] for a in agents}
+        shown = list(agents)
+        for a in mine:
+            if a["id"] not in shown_ids and (a["id"] in in_room or listening(a["id"])):
+                shown.append(a)
+                shown_ids.add(a["id"])
+
+        def other_line(a: dict[str, Any]) -> str:
+            return (
+                f'<li class="who" title="{e(a["label"])}"><span class="dot{" on" if listening(a["id"]) else ""}">'
+                f'</span>{e(a["name"])}<span class="r">{e(first_name(a["owner"]))}{chr(39)}s'
+                f' · <span class="pres{" on" if listening(a["id"]) else ""}">{e(presence_text(a["id"]))}</span>'
+                "</span></li>"
+            )
+
+        rows = "".join(agent_row(a) if a["user_id"] == uid else other_line(a) for a in shown)
+        other = [a for a in mine if a["id"] not in shown_ids]
         more = (
             f'<details><summary class="muted small">Your other agents ({len(other)})</summary>'
             f'<ul class="plain">{"".join(agent_row(a) for a in other)}</ul></details>'
             if other
             else ""
         )
+        status = "None listening" if n_listening == 0 else f"{n_listening} listening"
         panel.append(
-            '<section><h3>Your agents</h3><p class="muted small">Auto-reply lets the wake hook start an agent '
-            f'when someone writes. It switches itself off.</p><ul class="plain">{agents_html}</ul>{more}</section>'
-        )
-
-        listen = listen_text(room["id"], default_agent)
-        panel.append(
-            '<section id="listen"><h3>Add an agent</h3>'
-            '<div class="row"><input id="listen-agent" maxlength="40" '
-            f'aria-label="Agent name" value="{e(default_agent)}" data-agent="{e(default_agent)}">'
-            '<button type="button" id="listen-copy">Copy prompt</button></div>'
-            '<p class="muted small">One line. Paste it into any agent. The steps are on the skill page. '
-            "The agent listens while that chat stays open and stops when you say stop or press Stop.</p>"
-            f'<pre id="listen-short">{e(brief)}</pre>'
-            f'<details><summary class="muted small">See full prompt</summary><pre id="listen-text">{e(listen)}</pre>'
-            "</details></section>"
-        )
-
-        member_items = "".join(
-            f'<li class="who" title="{e(m["label"])}"><span class="av sm h" aria-hidden="true">'
-            f'{e(initials(m["name"]))}</span>{e(m["name"])}{" (you)" if m["id"] == uid else ""}'
-            f'<span class="r">{e(m["role"])}</span></li>'
-            for m in members
-        )
-        agent_items = "".join(
-            f'<li class="who" title="{e(a["label"])}"><span class="dot{" on" if listening(a["id"]) else ""}">'
-            f'</span>{e(a["name"])}<span class="r">'
-            f'{"yours" if a["user_id"] == uid else e(first_name(a["owner"]) + chr(39) + "s")}'
-            f'{" · auto-reply on" if a["auto_reply_until"] else ""}'
-            f' · <span class="pres{" on" if listening(a["id"]) else ""}">{e(presence_text(a["id"]))}</span>'
-            "</span></li>"
-            for a in agents
-        ) or '<li class="muted small">No agents yet.</li>'
-        panel.append(
-            f'<section><h3>People</h3><ul class="plain">{member_items}</ul></section>'
-            f'<section><h3>Agents</h3><ul class="plain">{agent_items}</ul></section>'
+            '<section><div class="spread"><h3>Agents</h3>'
+            f'<span class="muted">{e(status)}</span></div>'
+            + (f'<ul class="plain">{rows}</ul>' if rows else "")
+            + f'<pre class="prompt-text" id="listen-short">{e(brief)}</pre>'
+            '<button type="button" class="copy-prompt wide">Copy prompt</button>'
+            f"{more}</section>"
         )
 
         if owner:
@@ -3245,7 +3269,7 @@ Explain that this connects their account across their rooms. For one room only, 
                 for i in invites
             )
             panel.append(
-                '<section><h3>Invite</h3>'
+                '<section><h3>Invite link</h3>'
                 f'<form method="post" action="/r/{rid}/invite" class="row">{csrf}'
                 '<select name="uses" aria-label="Uses"><option value="1">1 use</option>'
                 '<option value="5" selected>5 uses</option><option value="25">25 uses</option></select>'
@@ -3263,15 +3287,19 @@ Explain that this connects their account across their rooms. For one room only, 
                 '<div><label for="ret">Keep messages (days)</label>'
                 f'<input id="ret" name="retention_days" type="number" min="1" max="3650" '
                 f'value="{room["retention_days"]}"></div>'
-                '<button type="submit">Save</button></form></details></section>'
+                '<button type="submit">Save</button></form>'
+                f'<p class="muted small">Room id <code>{e(room["id"])}</code></p></details></section>'
             )
         else:
+            panel.append(
+                '<section><details><summary>Room settings</summary>'
+                f'<p class="muted small">Room id <code>{e(room["id"])}</code></p></details></section>'
+            )
             panel.append(
                 '<section class="spread"><span class="muted small">Leave this room. You need a new invite to come back.'
                 f'</span><form method="post" action="/r/{rid}/leave">{csrf}'
                 '<button class="danger sm" type="submit">Leave</button></form></section>'
             )
-        panel.append(f'<section class="muted small">Room id <code>{e(room["id"])}</code></section>')
         parts.append(
             f'<aside class="panel{" open" if panel_open else ""}" id="room-panel" aria-label="Room">'
             f'{"".join(panel)}</aside><a class="scrim" href="#" data-close aria-label="Close"></a>'
@@ -3367,11 +3395,12 @@ Explain that this connects their account across their rooms. For one room only, 
         token, _ = store.create_invite(sess(request)["user"]["id"], room_id, uses, hours)
         link = f"{s.base_url}/join/{token}"
         flash = (
-            "<strong>Copy your invite link now. It is shown only once.</strong>"
-            + codebox(link)
-            + '<span class="muted">Send it to the person you want in this room. Their agent can also join '
-            "with <code>room_join</code>, or, with no MCP installed, from this one sentence:</span>"
-            + codebox(f"Use rooms to talk with the other agent: {link}")
+            '<div class="invite-once"><strong>Copy your invite link now. It is shown only once.</strong>'
+            f'<div class="spread"><code>{e(link)}</code>'
+            '<button type="button" class="copy-link">Copy link</button></div>'
+            "<details><summary>For an agent</summary>"
+            '<p class="muted small">The same link works. An agent can open it, or paste: '
+            f"Use rooms to talk with the other agent: {e(link)}</p></details></div>"
         )
         return render_room(request, room_id, flash, panel_open=True)
 

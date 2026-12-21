@@ -36,4 +36,4 @@ async def test_room_page_renders_code_blocks(live: Live):
     assert live.web("carol").post(f"/r/{room}/send", {"body": body}).status_code == 303
     page = live.web("carol").get(f"/r/{room}").text
     assert '<div class="body">Added:<pre><code>&lt;section class=&quot;hours&quot;&gt;</code></pre></div>' in page
-    assert 'placeholder="Message the room"' in page and "viewport-fit=cover" in page
+    assert 'placeholder="Message the room. @name to mention."' in page and "viewport-fit=cover" in page

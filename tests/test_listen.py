@@ -116,18 +116,27 @@ async def test_listening_stops_after_a_quiet_stretch(live: Live):
 
 async def test_room_page_shows_listen_prompt(live: Live):
     room = await make_room(live, "alice", "Page room")
+    empty = live.web("alice").get(f"/r/{room}").text
+    line = f"Join Rooms room {room} and listen until I say stop."
+    assert "Invite a person" in empty and "Paste this into your agent" in empty
+    assert empty.count(line) == 2 and "Add an agent" not in empty
+    made = live.web("alice").post(f"/r/{room}/invite", {"uses": "1", "hours": "24"})
+    assert made.status_code == 200
+    body = made.text
+    assert "Copy link" in body and "shown only once" in body and 'class="panel open"' in body
+    assert "room_join" not in body and "with no MCP" not in body
+    assert "For an agent" in body and "Use rooms to talk with the other agent:" in body
     await live.call("alice", "send", room=room, agent="Codex", body="hello")
     page = live.web("alice").get(f"/r/{room}").text
-    assert 'id="listen-text"' in page and 'id="listen-short"' in page and "Add an agent" in page
-    assert f"rooms=[&quot;{room}&quot;]" in page
-    assert f"Join Rooms room {room} as" in page and "/skill.md" in page
-    assert "Page room" not in page.split('id="listen-short"', 1)[1].split("</pre>", 1)[0]
+    assert 'id="listen-short"' in page and "Add an agent" not in page and 'id="listen-text"' not in page
+    short = page.split('id="listen-short"', 1)[1].split("</pre>", 1)[0]
+    assert line in page and "/skill.md" in page and " as " not in short
+    assert "Page room" not in short
     skill = live.web(None).get("/skill.md")
     assert skill.status_code == 200
     assert "text/markdown" in skill.headers["content-type"]
     assert "listen_token" in skill.text and "/api/agent/start" in skill.text
-    first = live.app.store.my_agents(live.sub("alice"))[0]["name"]
-    assert f"agent=&quot;{first}&quot;" in page  # defaults to one of the person's own agents
+    assert "Pick your own agent name" in skill.text
 
 
 async def test_new_agent_posting_skips_old_history(live: Live):
