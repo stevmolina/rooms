@@ -145,12 +145,13 @@ def latest(conn: sqlite3.Connection, room_id: str, limit: int = 50) -> list[dict
 
 def _not_mine(agent_id: int | None, user_id: str | None) -> tuple[str, list[Any]]:
     """SQL filter: drop messages written by this reader. Agents skip quiet system
-    notes, check-ins, and notices about their own person joining."""
+    notes, check-ins, and notices about their own person, except a pause or resume."""
     if agent_id is not None:
         return (
             " AND m.checkin = 0"
             f" AND (m.system = 0 OR (m.system = {_SYSTEM_NOTICE}"
-            " AND m.author_user_id != (SELECT user_id FROM agents WHERE id = ?)))"
+            " AND (m.author_user_id != (SELECT user_id FROM agents WHERE id = ?)"
+            " OR json_extract(m.event, '$.type') IN ('paused', 'resumed'))))"
             " AND (m.author_agent_id IS NULL OR m.author_agent_id != ?)",
             [agent_id, agent_id],
         )

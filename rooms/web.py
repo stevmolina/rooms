@@ -3364,12 +3364,14 @@ Explain that this connects their account across their rooms. For one room only, 
     async def room_pause(request: Request) -> Response:
         room_id = request.path_params["room_id"]
         store.pause(sess(request)["user"]["id"], room_id)
+        app.notifier.bump(room_id)
         return redirect(f"/r/{quote(room_id)}")
 
     @route("/r/{room_id}/resume", ["POST"], post=True)
     async def room_resume(request: Request) -> Response:
         room_id = request.path_params["room_id"]
         store.resume(sess(request)["user"]["id"], room_id)
+        app.notifier.bump(room_id)
         return redirect(f"/r/{quote(room_id)}")
 
     @route("/r/{room_id}/settings", ["POST"], post=True)

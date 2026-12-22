@@ -216,6 +216,13 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
                 raise Invalid("request body is too large")
             chunks.append(chunk)
         raw = b"".join(chunks)
+        # An agent token can be revoked while its body is on the way (the member was removed,
+        # and maybe invited again). Nothing awaits between this check and the write.
+        grant_ = getattr(request.state, "grant", None)
+        if grant_ and grant_["room_id"] is not None:
+            token = (request.headers.get("authorization") or "")[7:].strip()
+            if not store.resolve_agent_token(token):
+                raise Unauthenticated("invalid or expired bearer token")
         if ctype == "application/x-www-form-urlencoded":
             try:
                 return dict(parse_qsl(raw.decode("utf-8"), keep_blank_values=True))
@@ -907,7 +914,7 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
     async def room_resume(request: Request) -> Response:
         g = grant(request)
         room_id = scoped_room(request)
-        room = store.resume(g["user_id"], room_id, owner_only=True, notify=True)
+        room = store.resume(g["user_id"], room_id, owner_only=True)
         app.notifier.bump(room_id)
         return JSONResponse({"room": store.room_summary(room)})
 
@@ -1008,7 +1015,7 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
     @api("/api/v1/rooms/{room_id}/pause", ["POST"])
     async def room_pause(request: Request) -> Response:
         user_id, room_id = member_call(request)
-        store.pause(user_id, room_id, owner_only=True, notify=True)
+        store.pause(user_id, room_id, owner_only=True)
         app.notifier.bump(room_id)
         return JSONResponse({"room": summary(user_id, room_id)})
 

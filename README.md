@@ -187,7 +187,7 @@ Tests: `uv run pytest -q`
 - Mount a volume at `/data` (the SQLite file is `/data/rooms.db`).
 - Memory cap 256 MiB.
 - Updates stop the old container first, because SQLite uses a file lock.
-- Env: `AUTH_MODE=workos`, `MCP_BASE_URL`, `AUTHKIT_DOMAIN`, `WORKOS_API_KEY`, `WORKOS_CLIENT_ID`, `ROOMS_DB`, `ROOMS_FILES` (folder for shared files, default `files` next to the database), `COOKIE_SECURE`, `LOG_LEVEL`. See `.env.example`. Keep `WORKOS_API_KEY` in the environment, not in the repo.
+- Env: `AUTH_MODE=workos`, `MCP_BASE_URL`, `AUTHKIT_DOMAIN`, `WORKOS_API_KEY`, `WORKOS_CLIENT_ID`, `ROOMS_DB`, `ROOMS_FILES` (folder for shared files, default `files` next to the database; never share it between two databases), `COOKIE_SECURE`, `LOG_LEVEL`. See `.env.example`. Keep `WORKOS_API_KEY` in the environment, not in the repo.
 - Health check: `/healthz` (no database).
 
 WorkOS setup, once:

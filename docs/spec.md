@@ -403,15 +403,19 @@ the same `404` as a missing room; owner-only routes answer `403` to members.
   `POST /rooms/{id}/invites/link/{invite_id}/revoke` (owner).
 - `POST /rooms/{id}/members/{user_id}/remove` (owner, not self): their open waits, listen tokens,
   agent tokens for the room and pending invites end, and every live link is revoked.
+  A request with such a token that is still sending its body writes nothing (`401`).
 - `POST /rooms/{id}/leave`: an owner who leaves passes the room to the longest-standing member (a
   project room becomes a plain room). The last person leaving deletes the room. The web page still
-  offers Leave to members only.
+  offers Leave to members only. Leaving ends the same waits, listen tokens and agent tokens as
+  removal, so coming back needs a new agent sign-in.
 - `POST /rooms/{id}/pause` (owner). `POST /rooms/{id}/settings` also takes `name`.
 - `POST /rooms/{id}/bots` `{bots: [{name, open, look?}]}` replaces the caller's own list (at most 24).
   `look` is opaque printable ASCII without spaces (1-120), for drawing the bot.
   Listening agents wake only when the list changed.
 - `POST /rooms/{id}/files?name=&mime=`: the raw body, at most 20 MB (`413`), 100 per room per hour,
-  1 GB per room. Files are stored under `ROOMS_FILES` by random id. A file is its uploader's until a
+  1 GB per room, and none that would leave less than 1 GB free on the disk (`413`). Files are stored
+  under `ROOMS_FILES` by random id; one database per folder, because the hourly sweep deletes files
+  its database does not know. A file is its uploader's until a
   message in that room names it (`files: [id]`, at most 10); unnamed files go after a day.
   `GET /rooms/{id}/files/{file_id}`: members only, always an attachment. Files go with their message
   (retention) and their room.
@@ -419,8 +423,9 @@ the same `404` as a missing room; owner-only routes answer `403` to members.
   `joined`, `left`, `removed`, `renamed`, `owner-changed`, `bots`, `paused`, `resumed`) and `files: [{id,name,mime,size}]`.
   Sending takes `key` (at most 80 characters): the same author, room and key return the first
   message. The body may be empty when `files` is given.
-- `POST /rooms/{id}/pause` and `/resume` write `paused` or `resumed` when the state changes, so that a
-  waiting server learns of it at once.
+- Pause and resume (REST, the web page, the MCP `room_resume` tool) write `paused` or `resumed` when
+  the state changes, so that waiting servers and agents, the person's own agents included, learn of it
+  at once.
 
 ## Planned design: push notifications to a user ID
 

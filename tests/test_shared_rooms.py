@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import shutil
 import sqlite3
 import time
 from pathlib import Path
@@ -13,9 +14,9 @@ import jwt
 import pytest
 from conftest import USERS, Live, _free_port, add_member, make_room, run_live
 from fastmcp.server.auth.providers.jwt import RSAKeyPair
-from test_agent_api import _signed_in_agent
+from test_agent_api import _approve, _invite, _poll, _signed_in_agent, _since_last_poll, _start
 
-from rooms import auth
+from rooms import auth, files
 from rooms.config import Settings
 from rooms.db import SCHEMA, Database
 from rooms.store import DEFAULT_LIMITS, Store
@@ -635,3 +636,116 @@ def test_current_database_migrates_in_place(tmp_path):
     assert store.members("u_ana", "r_old")[0]["bots"] == []
     store.send("u_ana", "r_old", "again", key="k")
     Database(path)  # opening it a second time changes nothing
+
+
+async def test_leaving_ends_agent_tokens_and_uncollected_sign_ins(server: Live):
+    with api(server, "alice") as a, api(server, "bob") as b:
+        room = a.post("/rooms", json={"name": "Bye"}).json()["room"]["id"]
+        root = f"/rooms/{room}"
+        link = a.post(root + "/invite", json={"uses": 5}).json()["invite"]
+        assert b.post("/join", json={"invite": link}).status_code == 200
+        token = await _signed_in_agent(server, "alice", "bob", room, "Robot")
+        ra = {"Authorization": f"Bearer {token}"}
+        started = _start(server, await _invite(server, room, "alice"), "Late").json()
+        assert _approve(server, "bob", started["user_code"]).status_code == 200
+
+        assert b.post(root + "/leave").status_code == 200
+        assert b.post("/join", json={"invite": link}).status_code == 200
+        assert httpx.get(f"{server.url}/api/rooms/{room}/messages", headers=ra).status_code == 401
+        _since_last_poll(server, started["device_code"])
+        assert _poll(server, started["device_code"]).json()["error"] == "access_denied"
+
+
+async def test_a_request_that_outlives_its_agent_token_writes_nothing(server: Live):
+    with api(server, "alice") as a, api(server, "bob") as b:
+        room = a.post("/rooms", json={"name": "Race"}).json()["room"]["id"]
+        root = f"/rooms/{room}"
+        assert b.post("/join", json={"invite": a.post(root + "/invite", json={}).json()["invite"]}).status_code == 200
+        token = await _signed_in_agent(server, "alice", "bob", room, "Robot")
+
+        def slow_body():
+            # The server has checked the token and now waits for the body.
+            time.sleep(0.5)
+            assert a.post(f"{root}/members/{server.sub('bob')}/remove").status_code == 200
+            fresh = a.post(root + "/invite", json={}).json()["invite"]
+            assert b.post("/join", json={"invite": fresh}).status_code == 200
+            yield b'{"body": "stale"}'
+
+        r = httpx.post(
+            f"{server.url}/api/rooms/{room}/messages",
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            content=slow_body(),
+            timeout=20,
+        )
+        assert r.status_code == 401
+        assert server.sql("SELECT COUNT(*) FROM messages WHERE body = 'stale'")[0][0] == 0
+
+
+@pytest.mark.parametrize("how", ["rest", "web", "mcp"])
+async def test_every_pause_and_resume_path_wakes_the_owners_own_agent(server: Live, how: str):
+    with api(server, "alice") as a:
+        room = a.post("/rooms", json={"name": "Own"}).json()["room"]["id"]
+        root = f"/rooms/{room}"
+        web = server.web("alice")
+
+        async def change(action: str) -> None:
+            if how == "web":
+                assert web.post(f"/r/{room}/{action}").status_code == 303
+            elif how == "mcp" and action == "resume":
+                await server.call("alice", "room_resume", room=room)
+            else:  # MCP has no pause tool
+                assert a.post(f"{root}/{action}").status_code == 200
+
+        await server.call("alice", "wait", agent="Claude", rooms=[room], timeout=0)
+        for action, kind in [("pause", "paused"), ("resume", "resumed")]:
+            waiting = asyncio.create_task(server.call("alice", "wait", agent="Claude", rooms=[room], timeout=20))
+            await asyncio.sleep(1)
+            assert not waiting.done()
+            await change(action)
+            woke = await asyncio.wait_for(waiting, 5)
+            assert [m["event"]["type"] for m in woke["messages"]] == [kind]
+
+
+def test_opening_me_does_not_stop_a_later_email_link(tmp_path):
+    """Every signed-in person gets a stable ID on /me, so having one is not activity."""
+    store = Store(Database(str(tmp_path / "rooms.db")))
+    store.upsert_user("user_ana", "ana@example.com", "Ana")
+    store.upsert_user("pokebots:1", "", "Pokebots user")
+    assert store.profile("pokebots:1")["code"]
+    linked = store.resolve_pokebots_user("pokebots:1", "ana@example.com", "Ana")
+    assert linked["sub"] == "user_ana"
+
+
+def test_uploads_stop_when_the_disk_is_nearly_full(server: Live, monkeypatch):
+    with api(server, "alice") as a:
+        room = a.post("/rooms", json={"name": "Full"}).json()["room"]["id"]
+        usage = shutil.disk_usage(server.app.store.folder.directory.parent)
+        monkeypatch.setattr(shutil, "disk_usage", lambda _: usage._replace(free=files.MIN_FREE_BYTES + 4))
+        assert upload(a, room, b"1234").status_code == 200
+        r = upload(a, room, b"12345")
+        assert r.status_code == 413 and "disk space" in r.json()["error"]["message"]
+
+        # A body with no declared length is checked again once written, and nothing is kept.
+        def filling_the_disk():
+            time.sleep(0.5)  # the first check has passed
+            monkeypatch.setattr(shutil, "disk_usage", lambda _: usage._replace(free=files.MIN_FREE_BYTES - 1))
+            yield b"12345"
+
+        r = a.post(f"/rooms/{room}/files", params={"name": "b"}, content=filling_the_disk())
+        assert r.status_code == 413
+        assert len(list(server.app.store.folder.directory.iterdir())) == 1
+
+
+def test_a_database_from_before_bot_looks_gains_the_column(tmp_path):
+    path = str(tmp_path / "rooms.db")
+    Database(path).close()
+    conn = sqlite3.connect(path)
+    conn.execute("ALTER TABLE room_bots DROP COLUMN look")
+    conn.commit()
+    conn.close()
+
+    store = Store(Database(path))
+    store.upsert_user("u", "u@example.com", "U")
+    room = store.create_room("u", "Old bots")["id"]
+    store.set_bots("u", room, [{"name": "Helper", "look": "a:1"}])
+    assert store.members("u", room)[0]["bots"][0]["look"] == "a:1"

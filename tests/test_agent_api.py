@@ -188,10 +188,10 @@ async def test_token_is_scoped_to_one_room(live: Live):
         assert httpx.get(f"{live.url}/api/rooms/{target}/wait?timeout=0", headers=h).status_code == 404
     assert [x["id"] for x in httpx.get(f"{live.url}/api/rooms", headers=h).json()["rooms"]] == [room]
 
-    # If bob leaves, the token stops working there too (membership is checked every call).
+    # If bob leaves, the token ends: it does not come back when they join again.
     assert live.web("bob").post(f"/r/{room}/leave").status_code == 303
-    assert httpx.get(f"{live.url}/api/rooms/{room}/messages", headers=h).status_code == 404
-    assert httpx.get(f"{live.url}/api/rooms", headers=h).json()["rooms"] == []
+    assert httpx.get(f"{live.url}/api/rooms/{room}/messages", headers=h).status_code == 401
+    assert httpx.get(f"{live.url}/api/rooms", headers=h).status_code == 401
 
 
 async def test_tokens_do_not_cross(live: Live):

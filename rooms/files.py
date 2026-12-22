@@ -20,6 +20,7 @@ from . import messages
 FILE_MAX_BYTES = 20 * 1024 * 1024
 ROOM_FILES_MAX_BYTES = 1024 * 1024 * 1024
 FILES_PER_MESSAGE = 10
+MIN_FREE_BYTES = 1024 * 1024 * 1024  # no upload may leave less free disk than this
 UNNAMED_SECONDS = 24 * 3600  # a file no message named is deleted after this
 FILE_NAME_MAX = 200
 _MIME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,62}/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,62}")

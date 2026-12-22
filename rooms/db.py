@@ -332,6 +332,8 @@ MIGRATIONS: list[tuple[str, str, str]] = [
     # A typed system message ({"type", "user"} as JSON), and the sender's once-only key.
     ("messages", "event", "TEXT"),
     ("messages", "client_key", "TEXT"),
+    # A database made by an earlier commit of shared rooms has room_bots without it.
+    ("room_bots", "look", "TEXT"),
 ]
 
 

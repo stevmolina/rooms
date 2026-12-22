@@ -8,6 +8,7 @@ import hashlib
 import json
 import re
 import secrets
+import shutil
 import sqlite3
 import string
 import threading
@@ -569,6 +570,7 @@ class Store:
         self.folder = files.FileFolder(files_dir or Path(db.path).resolve().parent / "files")
         self.file_max_bytes = files.FILE_MAX_BYTES
         self.room_files_max_bytes = files.ROOM_FILES_MAX_BYTES
+        self.min_free_bytes = files.MIN_FREE_BYTES
         self.clock = clock
         self.limits: dict[str, tuple[int, int]] = dict(DEFAULT_LIMITS)
         self.limiter = RateLimiter(clock)
@@ -1445,9 +1447,9 @@ class Store:
         reason: str | None = None,
         *,
         owner_only: bool = False,
-        notify: bool = False,
     ) -> None:
-        """`notify` also writes a system event, so that waiting clients learn of it at once."""
+        """A change writes a system event, so that waiting clients and agents learn of it at
+        once. The caller wakes them (notifier.bump)."""
         user = self.get_user(user_id)
         reason = (reason or "").strip()[:200] or f"paused by {user['name'] if user else 'a member'}"
         with self.db.tx() as c:
@@ -1457,12 +1459,10 @@ class Store:
                 self._room(c, user_id, room_id)
             was = c.execute("SELECT paused FROM rooms WHERE id = ?", (room_id,)).fetchone()["paused"]
             c.execute("UPDATE rooms SET paused = 1, paused_reason = ? WHERE id = ?", (reason, room_id))
-            if notify and not was:
+            if not was:
                 self._event(c, room_id, "paused", user_id, "paused all bots", wake=True)
 
-    def resume(
-        self, user_id: str, room_id: str, *, owner_only: bool = False, notify: bool = False
-    ) -> dict[str, Any]:
+    def resume(self, user_id: str, room_id: str, *, owner_only: bool = False) -> dict[str, Any]:
         """Unpause. Any member may on the web page; agents (MCP) need
         the owner, so one member's agent cannot undo a pause on its own."""
         with self.db.tx() as c:
@@ -1475,7 +1475,7 @@ class Store:
                 "UPDATE rooms SET paused = 0, paused_reason = NULL WHERE id = ?",
                 (room_id,),
             )
-            if notify and was:
+            if was:
                 self._event(c, room_id, "resumed", user_id, "resumed the bots", wake=True)
             return self._room(c, user_id, room_id)
 
@@ -1523,6 +1523,17 @@ class Store:
         ).fetchall():
             if room_id in json.loads(r["rooms"]):
                 c.execute("UPDATE listen_tokens SET revoked = 1 WHERE id = ?", (r["id"],))
+        # Their agent tokens for this room stop, and a sign-in that has not collected its
+        # token yet gets none, so nothing old works again after they come back.
+        c.execute(
+            "UPDATE agent_tokens SET revoked = 1 WHERE room_id = ? AND user_id = ?",
+            (room_id, user_id),
+        )
+        c.execute(
+            "UPDATE agent_devices SET status = 'denied'"
+            " WHERE room_id = ? AND user_id = ? AND status = 'approved'",
+            (room_id, user_id),
+        )
 
     def leave(self, user_id: str, room_id: str, *, hand_over: bool = False) -> dict[str, Any]:
         """Leave a room. With `hand_over` the owner may leave too: the longest-standing member
@@ -1573,17 +1584,6 @@ class Store:
             ).fetchone():
                 raise NotFound("member not found")
             self._drop_member(c, room_id, member_id)
-            # Their agent tokens for this room stop, and a sign-in that has not collected its
-            # token yet gets none, so nothing old works again after a new invitation.
-            c.execute(
-                "UPDATE agent_tokens SET revoked = 1 WHERE room_id = ? AND user_id = ?",
-                (room_id, member_id),
-            )
-            c.execute(
-                "UPDATE agent_devices SET status = 'denied'"
-                " WHERE room_id = ? AND user_id = ? AND status = 'approved'",
-                (room_id, member_id),
-            )
             c.execute(
                 "UPDATE room_user_invites SET status = 'revoked', responded_at = ?"
                 " WHERE room_id = ? AND invitee_user_id = ? AND status = 'pending'",
@@ -1643,6 +1643,12 @@ class Store:
 
     # ---- files -------------------------------------------------------
 
+    def _check_disk(self, size: int) -> None:
+        """Keep room on the disk for the database. `size` is what has yet to be written."""
+        self.folder.directory.mkdir(parents=True, exist_ok=True)
+        if shutil.disk_usage(self.folder.directory).free - size < self.min_free_bytes:
+            raise TooLarge("the server is low on disk space, so files cannot be uploaded right now")
+
     def check_upload(self, user_id: str, room_id: str, size: int) -> None:
         """Before an upload is read: membership, the room's hourly count and its space."""
         with self.db.read() as c:
@@ -1651,6 +1657,7 @@ class Store:
                 raise TooLarge(f"a file is at most {self.file_max_bytes // (1024 * 1024)} MB")
             if files.room_bytes(c, room_id) + size > self.room_files_max_bytes:
                 raise TooLarge("this room has no space left for files")
+            self._check_disk(size)
             self._rate(room_id, "file_upload")
 
     def add_file(
@@ -1667,6 +1674,7 @@ class Store:
             "mime": files.clean_mime(mime),
             "size": size,
         }
+        self._check_disk(0)  # the bytes are written; an upload without a length was not checked
         with self.db.tx() as c:
             self._room(c, user_id, room_id)
             if files.room_bytes(c, room_id) + size > self.room_files_max_bytes:
