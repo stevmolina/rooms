@@ -163,6 +163,28 @@ async def test_send_rate_limit(live: Live):
         store.limits = saved
 
 
+@pytest.mark.parametrize(
+    ("action", "path", "bodies"),
+    [
+        ("memory", "memory", [{"about": f"v{i}"} for i in range(3)]),
+        ("status", "status", [{"status": "working"}] * 3),
+    ],
+)
+async def test_memory_and_status_limits_answer_429(live: Live, action, path, bodies):
+    room = await make_room(live, "erin", f"Limit {action}")
+    store = live.app.store
+    saved = dict(store.limits)
+    store.limits[action] = (2, 3600)
+    try:
+        async with httpx.AsyncClient(headers={"Authorization": f"Bearer {live.token('erin')}"}) as client:
+            url = f"{live.url}/api/v1/rooms/{room}/{path}?agent=Fast"
+            answers = [await client.post(url, json=body) for body in bodies]
+    finally:
+        store.limits = saved
+    assert answers[-1].status_code == 429, answers[-1].text
+    assert f"too many {action} updates: at most 2 per hour" in answers[-1].text
+
+
 def test_rate_limits_unit(tmp_path):
     now = [1_000_000.0]
     store = Store(Database(str(tmp_path / "r.db")), clock=lambda: now[0])

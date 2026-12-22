@@ -555,6 +555,8 @@ _LIMIT_TEXT = {
     "handle_change": "too many alias changes",
     "bots": "too many bot list changes",
     "file_upload": "too many files in this room",
+    "status": "too many status updates",
+    "memory": "too many memory updates",
 }
 
 
