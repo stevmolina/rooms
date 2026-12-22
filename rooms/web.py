@@ -3742,12 +3742,22 @@ Explain that this connects their account across their rooms. For one room only, 
             timeout = 50.0
         try:
             after = as_int(request.query_params.get("after"), 0) or 0
+            held = set(store.wake_rooms(user_id, agent["id"]))
+            lost = object()
+
+            def check() -> list[Any]:
+                if held - set(store.wake_rooms(user_id, agent["id"])):
+                    return [lost]
+                return store.pending_for_wake(user_id, agent["id"], after)
+
             msgs = await app.notifier.wait_for(
                 user_id,
                 lambda: store.wake_rooms(user_id, agent["id"]),
-                lambda: store.pending_for_wake(user_id, agent["id"], after),
+                check,
                 timeout,
             )
+            if msgs == [lost]:
+                msgs = store.pending_for_wake(user_id, agent["id"], after)
         except Invalid as exc:
             return secure(JSONResponse({"error": str(exc)}, status_code=400), nonce)
         except TooManyWaits as exc:

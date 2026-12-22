@@ -749,3 +749,41 @@ def test_a_database_from_before_bot_looks_gains_the_column(tmp_path):
     room = store.create_room("u", "Old bots")["id"]
     store.set_bots("u", room, [{"name": "Helper", "look": "a:1"}])
     assert store.members("u", room)[0]["bots"][0]["look"] == "a:1"
+
+
+def test_removal_ends_a_wake_token_wait_at_once(server: Live):
+    import threading
+
+    with api(server, "alice") as a, api(server, "bob") as b:
+        room = a.post("/rooms", json={"name": "WakeRemove"}).json()["room"]["id"]
+        link = a.post(f"/rooms/{room}/invite", json={}).json()["invite"]
+        assert b.post("/join", json={"invite": link}).status_code == 200
+        bob_id = server.sub("bob")
+        token, _ = server.app.store.create_wake_token(bob_id, "Waker")
+        # Enable auto-reply in this room so wake_rooms watches it.
+        found = server.app.store.resolve_wake_token(token)
+        assert found is not None
+        _, agent = found
+        server.app.store.set_auto_reply(bob_id, room, agent["id"], 1)
+
+        started = time.monotonic()
+
+        def remove_soon():
+            time.sleep(0.3)
+            a.post(f"/rooms/{room}/members/{bob_id}/remove")
+
+        t = threading.Thread(target=remove_soon)
+        t.start()
+        try:
+            r = httpx.get(
+                f"{server.url}/api/wait",
+                params={"timeout": 15},
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=20,
+            )
+        finally:
+            t.join(timeout=5)
+        elapsed = time.monotonic() - started
+        assert r.status_code == 200
+        assert r.json()["messages"] == []
+        assert elapsed < 5.0
