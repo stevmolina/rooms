@@ -17,8 +17,11 @@ _SYSTEM_NOTICE = 2
 
 _SELECT = """
 SELECT m.id, m.room_id, m.thread_id, m.author_user_id, m.author_agent_id,
-       m.body, m.mentions, m.system, m.checkin, m.created_at,
-       u.name AS user_name, a.name AS agent_name
+       m.body, m.mentions, m.system, m.checkin, m.created_at, m.event,
+       u.name AS user_name, a.name AS agent_name,
+       (SELECT json_group_array(json_object('id', f.id, 'name', f.name, 'mime', f.mime,
+               'size', f.size, 'position', f.position))
+          FROM files f WHERE f.message_id = m.id) AS files
 FROM messages m
 JOIN users u ON u.id = m.author_user_id
 LEFT JOIN agents a ON a.id = m.author_agent_id
@@ -30,6 +33,7 @@ def _row(r: sqlite3.Row) -> dict[str, Any]:
         mentions = json.loads(r["mentions"] or "[]")
     except ValueError:
         mentions = []
+    files = sorted(json.loads(r["files"] or "[]"), key=lambda f: f["position"])
     return {
         "id": r["id"],
         "room_id": r["room_id"],
@@ -43,6 +47,8 @@ def _row(r: sqlite3.Row) -> dict[str, Any]:
         "created_at": r["created_at"],
         "user_name": r["user_name"],
         "agent_name": r["agent_name"],
+        "event": json.loads(r["event"]) if r["event"] else None,
+        "files": [{k: f[k] for k in ("id", "name", "mime", "size")} for f in files],
     }
 
 
@@ -59,10 +65,13 @@ def insert(
     system: bool = False,
     checkin: bool = False,
     notify_agents: bool = False,
+    event: dict[str, Any] | None = None,
+    client_key: str | None = None,
 ) -> int:
     cur = conn.execute(
         "INSERT INTO messages (room_id, thread_id, author_user_id, author_agent_id, body,"
-        " mentions, system, checkin, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        " mentions, system, checkin, created_at, event, client_key)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             room_id,
             thread_id,
@@ -73,9 +82,33 @@ def insert(
             (_SYSTEM_NOTICE if notify_agents else _SYSTEM_NOTE) if system else 0,
             1 if checkin else 0,
             created_at,
+            json.dumps(event) if event else None,
+            client_key,
         ),
     )
     return int(cur.lastrowid)
+
+
+def by_key(
+    conn: sqlite3.Connection, room_id: str, user_id: str, agent_id: int | None, client_key: str
+) -> dict[str, Any] | None:
+    """The message this author already sent in this room with this once-only key."""
+    r = conn.execute(
+        _SELECT + " WHERE m.room_id = ? AND m.author_user_id = ? AND IFNULL(m.author_agent_id, 0) = ?"
+        " AND m.client_key = ?",
+        (room_id, user_id, agent_id or 0, client_key),
+    ).fetchone()
+    return _row(r) if r else None
+
+
+def existing_ids(conn: sqlite3.Connection, ids: list[int]) -> set[int]:
+    """Which of these message ids are still stored."""
+    found: set[int] = set()
+    for start in range(0, len(ids), 500):
+        part = ids[start : start + 500]
+        marks = ",".join("?" for _ in part)
+        found.update(r[0] for r in conn.execute(f"SELECT id FROM messages WHERE id IN ({marks})", part))
+    return found
 
 
 def get(conn: sqlite3.Connection, room_id: str, message_id: int) -> dict[str, Any] | None:

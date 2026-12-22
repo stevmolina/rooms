@@ -259,6 +259,39 @@ CREATE TABLE IF NOT EXISTS agent_invite_opt_in (
     updated_at     INTEGER NOT NULL,
     PRIMARY KEY (user_id, agent_name)
 );
+
+-- An alias a person gave up stays held for them for a while, so nobody can take it over.
+CREATE TABLE IF NOT EXISTS handle_holds (
+    handle      TEXT PRIMARY KEY,
+    user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    held_until  INTEGER NOT NULL
+);
+
+-- The bots a member says they brought to a room. Names only: the bots run on the member's side.
+CREATE TABLE IF NOT EXISTS room_bots (
+    room_id   TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+    user_id   TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name      TEXT NOT NULL,
+    open      INTEGER NOT NULL DEFAULT 0 CHECK (open IN (0, 1)),
+    position  INTEGER NOT NULL,
+    PRIMARY KEY (room_id, user_id, name)
+);
+
+-- Files sent in a room. The bytes are on disk under `id`; `name` is only ever a header value.
+-- message_id stays NULL until the uploader sends a message that names the file.
+CREATE TABLE IF NOT EXISTS files (
+    id          TEXT PRIMARY KEY,
+    room_id     TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+    user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name        TEXT NOT NULL,
+    mime        TEXT NOT NULL,
+    size        INTEGER NOT NULL,
+    message_id  INTEGER,
+    position    INTEGER NOT NULL DEFAULT 0,
+    created_at  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS files_room ON files(room_id);
+CREATE INDEX IF NOT EXISTS files_message ON files(message_id);
 """
 
 # Columns added after a table first shipped: (table, column, declaration).
@@ -287,6 +320,16 @@ MIGRATIONS: list[tuple[str, str, str]] = [
     ("members", "visited_at", "INTEGER"),
     # Tie-breaker for visits in the same second: a per-person counter, higher = later.
     ("members", "visit_seq", "INTEGER"),
+    # Shared rooms: a stable ID and an optional alias that teammates can type instead of an email.
+    ("users", "code", "TEXT"),
+    ("users", "handle", "TEXT"),
+    # How a contact was added. Only 'email' lets the adder see the email without a shared room.
+    ("contacts", "via", "TEXT NOT NULL DEFAULT 'email'"),
+    # The last time this person held a wait in the room (unix seconds), for "online".
+    ("members", "last_wait_at", "INTEGER"),
+    # A typed system message ({"type", "user"} as JSON), and the sender's once-only key.
+    ("messages", "event", "TEXT"),
+    ("messages", "client_key", "TEXT"),
 ]
 
 
@@ -326,6 +369,16 @@ class Database:
             self.conn.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS rooms_project ON rooms(owner_id, project_key)"
                 " WHERE project_key IS NOT NULL"
+            )
+            for column in ("code", "handle"):
+                self.conn.execute(
+                    f"CREATE UNIQUE INDEX IF NOT EXISTS users_{column} ON users({column})"
+                    f" WHERE {column} IS NOT NULL"
+                )
+            self.conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS messages_key ON messages"
+                "(room_id, author_user_id, IFNULL(author_agent_id, 0), client_key)"
+                " WHERE client_key IS NOT NULL"
             )
 
     @contextmanager

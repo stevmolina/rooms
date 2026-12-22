@@ -16,9 +16,10 @@ import unicodedata
 from collections import defaultdict, deque
 from collections.abc import Callable
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
-from . import messages
+from . import files, messages
 from .db import Database
 
 BODY_MAX = 8000
@@ -81,7 +82,22 @@ DEFAULT_LIMITS: dict[str, tuple[int, int]] = {
     "device_view": (30, 60),
     "status": (60, 60),
     "memory": (60, 3600),
+    "handle_try": (20, 3600),  # asking for an alias tells you whether it is taken
+    "handle_change": (5, 86400),
+    "bots": (60, 3600),
+    "file_upload": (100, 3600),  # per room
 }
+
+FEATURES = ("handles", "members", "bots", "files", "once")
+CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"  # Crockford base32
+HANDLE_HOLD_DAYS = 30
+RESERVED_HANDLES = frozenset(
+    "admin administrator agent all api bot channel everyone here help me moderator null official"
+    " owner pokebots rooms root security staff support system undefined".split()
+)
+MESSAGE_KEY_MAX = 80
+MAX_BOTS = 24
+_HANDLE_RE = re.compile(r"[a-z0-9][a-z0-9_-]{2,23}")
 
 STATUSES = ("working", "done", "needs_you")
 STATUS_NOTE_MAX = 140
@@ -127,6 +143,10 @@ class Conflict(RoomsError):
 
 
 class RateLimited(RoomsError):
+    pass
+
+
+class TooLarge(Invalid):
     pass
 
 
@@ -196,6 +216,24 @@ def author_label(m: dict[str, Any]) -> str:
     return f"{m['agent_name']} · {person}"
 
 
+def person(user_id: str, name: str) -> dict[str, Any]:
+    """The person shape every client sees. Never carries an email."""
+    return {"id": user_id, "name": name, "tag": user_tag(user_id), "label": person_label(name, user_id)}
+
+
+def normalize_handle(value: str | None) -> str:
+    """'@Ana_1' -> 'ana_1'; '' when it cannot be an alias."""
+    text = value.strip().removeprefix("@").lower() if isinstance(value, str) else ""
+    return text if _HANDLE_RE.fullmatch(text) else ""
+
+
+def normalize_code(value: str | None) -> str:
+    """'7k3m-q9td' -> '7K3MQ9TD' (O reads as 0, I and L as 1); '' when it is not an ID."""
+    text = value.upper().replace("-", "").replace(" ", "") if isinstance(value, str) else ""
+    text = text.translate(str.maketrans("OIL", "011"))
+    return text if len(text) == 8 and all(ch in CODE_ALPHABET for ch in text) else ""
+
+
 def public_message(m: dict[str, Any]) -> dict[str, Any]:
     """The message shape every client sees."""
     return {
@@ -208,6 +246,10 @@ def public_message(m: dict[str, Any]) -> dict[str, Any]:
         "mentions": m["mentions"],
         "checkin": bool(m.get("checkin")),
         "at": iso(m["created_at"]),
+        "author_id": m["author_user_id"],
+        "agent": m["agent_name"],
+        "event": m["event"],
+        "files": m["files"],
     }
 
 
@@ -509,12 +551,21 @@ _LIMIT_TEXT = {
     "agent_start": "too many agent sign-ins for this invite",
     "agent_start_owner": "too many agent sign-ins for this person's invites",
     "device_view": "too many code lookups",
+    "handle_try": "too many alias requests",
+    "handle_change": "too many alias changes",
+    "bots": "too many bot list changes",
+    "file_upload": "too many files in this room",
 }
 
 
 class Store:
-    def __init__(self, db: Database, clock: Callable[[], float] = time.time):
+    def __init__(
+        self, db: Database, clock: Callable[[], float] = time.time, files_dir: str | None = None
+    ):
         self.db = db
+        self.folder = files.FileFolder(files_dir or Path(db.path).resolve().parent / "files")
+        self.file_max_bytes = files.FILE_MAX_BYTES
+        self.room_files_max_bytes = files.ROOM_FILES_MAX_BYTES
         self.clock = clock
         self.limits: dict[str, tuple[int, int]] = dict(DEFAULT_LIMITS)
         self.limiter = RateLimiter(clock)
@@ -524,7 +575,7 @@ class Store:
         limit, window = self.limits[action]
         wait = self.limiter.hit(user_id, action, limit, window)
         if wait is not None:
-            per = "minute" if window == 60 else "hour" if window == 3600 else f"{window} s"
+            per = {60: "minute", 3600: "hour", 86400: "day"}.get(window, f"{window} s")
             raise RateLimited(
                 f"{_LIMIT_TEXT[action]}: at most {limit} per {per}. Try again in {int(wait + 0.999)} s."
             )
@@ -556,11 +607,67 @@ class Store:
             return current
         return self.upsert_user(user_id, email, name)
 
+    def profile(self, user_id: str) -> dict[str, Any] | None:
+        """The signed-in person, with their stable ID (made on first use) and alias."""
+        with self.db.tx() as c:
+            r = c.execute(
+                "SELECT id, email, name, code, handle FROM users WHERE id = ?", (user_id,)
+            ).fetchone()
+            if not r:
+                return None
+            code = r["code"]
+            while not code:
+                code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(8))
+                if c.execute("SELECT 1 FROM users WHERE code = ?", (code,)).fetchone():
+                    code = None
+                else:
+                    c.execute("UPDATE users SET code = ? WHERE id = ?", (code, user_id))
+        return {
+            "id": r["id"],
+            "name": r["name"],
+            "email": r["email"],
+            "tag": user_tag(r["id"]),
+            "code": f"{code[:4]}-{code[4:]}",
+            "handle": r["handle"],
+        }
+
+    def set_handle(self, user_id: str, handle: str | None) -> None:
+        """Take an alias. The old one stays held for this person for a while."""
+        value = normalize_handle(handle)
+        if not value:
+            raise Invalid(
+                "an alias is 3-24 characters: letters, digits, '-' and '_', starting with a letter or digit"
+            )
+        now = self.now()
+        with self.db.tx() as c:
+            current = c.execute("SELECT handle FROM users WHERE id = ?", (user_id,)).fetchone()["handle"]
+            if current == value:
+                return
+            self._rate(user_id, "handle_try")
+            taken = c.execute(
+                "SELECT 1 FROM users WHERE handle = ? AND id != ? UNION ALL"
+                " SELECT 1 FROM handle_holds WHERE handle = ? AND user_id != ? AND held_until > ?",
+                (value, user_id, value, user_id, now),
+            ).fetchone()
+            if taken or value in RESERVED_HANDLES:
+                raise Conflict("that alias is taken")
+            self._rate(user_id, "handle_change")
+            if current:
+                c.execute(
+                    "INSERT OR REPLACE INTO handle_holds (handle, user_id, held_until) VALUES (?, ?, ?)",
+                    (current, user_id, now + HANDLE_HOLD_DAYS * 86400),
+                )
+            c.execute("DELETE FROM handle_holds WHERE handle = ?", (value,))
+            c.execute("UPDATE users SET handle = ? WHERE id = ?", (value, user_id))
+
     def _pokebots_has_activity(
         self, c: sqlite3.Connection, pokebots_sub: str, own: sqlite3.Row
     ) -> bool:
         return bool(
             (own["email"] or "").strip()
+            or c.execute(
+                "SELECT 1 FROM users WHERE id = ? AND handle IS NOT NULL", (pokebots_sub,)
+            ).fetchone()
             or c.execute("SELECT 1 FROM members WHERE user_id = ? LIMIT 1", (pokebots_sub,)).fetchone()
             or c.execute("SELECT 1 FROM rooms WHERE owner_id = ? LIMIT 1", (pokebots_sub,)).fetchone()
             or c.execute(
@@ -830,10 +937,15 @@ class Store:
             "role": room.get("role"),
         }
 
-    def create_room(self, user_id: str, name: str, notice: str | None = None) -> dict[str, Any]:
+    @staticmethod
+    def _room_name(name: str | None) -> str:
         name = " ".join((name or "").split())
         if not 1 <= len(name) <= ROOM_NAME_MAX:
             raise Invalid(f"room name must be 1-{ROOM_NAME_MAX} characters")
+        return name
+
+    def create_room(self, user_id: str, name: str, notice: str | None = None) -> dict[str, Any]:
+        name = self._room_name(name)
         notice = (notice or "").strip()
         if len(notice) > NOTICE_MAX:
             raise Invalid(f"notice is longer than {NOTICE_MAX} characters")
@@ -1138,7 +1250,9 @@ class Store:
                             if latest["system"]
                             else ("human" if latest["author_agent_id"] is None else "agent")
                         ),
-                        "preview": message_preview_text(latest["body"]),
+                        "preview": message_preview_text(
+                            latest["body"] or ", ".join(x["name"] for x in latest["files"])
+                        ),
                         "at": int(latest["created_at"]),
                         "at_iso": iso(latest["created_at"]),
                     }
@@ -1189,14 +1303,47 @@ class Store:
         return build_home(self.list_inbox(user_id))
 
     def members(self, user_id: str, room_id: str) -> list[dict[str, Any]]:
+        now = self.now()
         with self.db.read() as c:
             self._room(c, user_id, room_id)
             rows = c.execute(
-                "SELECT u.id, u.name, u.email, m.role FROM members m JOIN users u ON u.id = m.user_id"
+                "SELECT u.id, u.name, u.email, m.role, m.joined_at, m.last_wait_at,"
+                " (SELECT MAX(ra.last_listen_at) FROM room_agents ra JOIN agents a ON a.id = ra.agent_id"
+                "   WHERE ra.room_id = m.room_id AND a.user_id = m.user_id) AS agent_listen_at"
+                " FROM members m JOIN users u ON u.id = m.user_id"
                 " WHERE m.room_id = ? ORDER BY m.role DESC, u.name COLLATE NOCASE",
                 (room_id,),
             ).fetchall()
-            return [dict(r, label=person_label(r["name"], r["id"])) for r in rows]
+            bots: dict[str, list[dict[str, Any]]] = defaultdict(list)
+            for b in c.execute(
+                "SELECT user_id, name, open FROM room_bots WHERE room_id = ? ORDER BY position",
+                (room_id,),
+            ):
+                bots[b["user_id"]].append({"name": b["name"], "open": bool(b["open"])})
+            out = []
+            for r in rows:
+                seen = max(r["last_wait_at"] or 0, r["agent_listen_at"] or 0)
+                out.append(
+                    {
+                        "id": r["id"],
+                        "name": r["name"],
+                        "email": r["email"],
+                        "role": r["role"],
+                        "label": person_label(r["name"], r["id"]),
+                        "tag": user_tag(r["id"]),
+                        "joined_at": iso(r["joined_at"]),
+                        "online": bool(seen) and now - seen <= PRESENCE_SECONDS,
+                        "bots": bots.get(r["id"], []),
+                    }
+                )
+            return out
+
+    def touch_person(self, user_id: str, room_id: str) -> None:
+        """This person is holding (or just held) a wait in the room."""
+        self.db.run(
+            "UPDATE members SET last_wait_at = ? WHERE room_id = ? AND user_id = ?",
+            (self.now(), room_id, user_id),
+        )
 
     def touch_listen(self, agent_id: int, room_ids: list[str], at: int | None = None) -> None:
         """Presence: this agent just held (or finished holding) a wait or listen in these rooms.
@@ -1263,9 +1410,15 @@ class Store:
         *,
         notice: str | None = None,
         retention_days: int | None = None,
+        name: str | None = None,
     ) -> dict[str, Any]:
         with self.db.tx() as c:
-            self._owner_room(c, user_id, room_id, "change room settings")
+            room = self._owner_room(c, user_id, room_id, "change room settings")
+            if name is not None:
+                name = self._room_name(name)
+                if name != room["name"]:
+                    c.execute("UPDATE rooms SET name = ? WHERE id = ?", (name, room_id))
+                    self._event(c, room_id, "renamed", user_id, f"renamed the room to {name}")
             if notice is not None:
                 notice = notice.strip()
                 if len(notice) > NOTICE_MAX:
@@ -1279,11 +1432,16 @@ class Store:
                 )
             return self._room(c, user_id, room_id)
 
-    def pause(self, user_id: str, room_id: str, reason: str | None = None) -> None:
+    def pause(
+        self, user_id: str, room_id: str, reason: str | None = None, *, owner_only: bool = False
+    ) -> None:
         user = self.get_user(user_id)
         reason = (reason or "").strip()[:200] or f"paused by {user['name'] if user else 'a member'}"
         with self.db.tx() as c:
-            self._room(c, user_id, room_id)
+            if owner_only:
+                self._owner_room(c, user_id, room_id, "pause the room")
+            else:
+                self._room(c, user_id, room_id)
             c.execute("UPDATE rooms SET paused = 1, paused_reason = ? WHERE id = ?", (reason, room_id))
 
     def resume(self, user_id: str, room_id: str, *, owner_only: bool = False) -> dict[str, Any]:
@@ -1300,26 +1458,213 @@ class Store:
             )
             return self._room(c, user_id, room_id)
 
-    def leave(self, user_id: str, room_id: str) -> None:
+    def _event(
+        self,
+        c: sqlite3.Connection,
+        room_id: str,
+        kind: str,
+        user_id: str,
+        text: str,
+        *,
+        wake: bool = False,
+    ) -> None:
+        """A typed system message about one person. `wake` also wakes listening agents."""
+        name = c.execute("SELECT name FROM users WHERE id = ?", (user_id,)).fetchone()["name"]
+        messages.insert(
+            c,
+            room_id=room_id,
+            thread_id=None,
+            author_user_id=user_id,
+            author_agent_id=None,
+            body=f"{person_label(name, user_id)} {text}",
+            mentions=[],
+            created_at=self.now(),
+            system=True,
+            notify_agents=wake,
+            event={"type": kind, "user": person(user_id, name)},
+        )
+
+    def _drop_member(self, c: sqlite3.Connection, room_id: str, user_id: str) -> None:
+        """Everything that lets this person or their agents into the room ends here."""
+        c.execute("DELETE FROM members WHERE room_id = ? AND user_id = ?", (room_id, user_id))
+        agent_ids = [
+            r[0] for r in c.execute("SELECT id FROM agents WHERE user_id = ?", (user_id,)).fetchall()
+        ]
+        for agent_id in agent_ids:
+            c.execute("DELETE FROM room_agents WHERE room_id = ? AND agent_id = ?", (room_id, agent_id))
+            c.execute("DELETE FROM agent_status WHERE room_id = ? AND agent_id = ?", (room_id, agent_id))
+        for reader in [f"u:{user_id}"] + [f"a:{a}" for a in agent_ids]:
+            c.execute("DELETE FROM cursors WHERE room_id = ? AND reader = ?", (room_id, reader))
+        c.execute("DELETE FROM room_bots WHERE room_id = ? AND user_id = ?", (room_id, user_id))
+        # Listen tokens that cover this room end too (they cannot outlive membership).
+        for r in c.execute(
+            "SELECT id, rooms FROM listen_tokens WHERE user_id = ? AND revoked = 0", (user_id,)
+        ).fetchall():
+            if room_id in json.loads(r["rooms"]):
+                c.execute("UPDATE listen_tokens SET revoked = 1 WHERE id = ?", (r["id"],))
+
+    def leave(self, user_id: str, room_id: str, *, hand_over: bool = False) -> dict[str, Any]:
+        """Leave a room. With `hand_over` the owner may leave too: the longest-standing member
+        becomes the owner, and a room with nobody left is deleted with its messages and files."""
+        deleted_files: list[str] = []
         with self.db.tx() as c:
             room = self._room(c, user_id, room_id)
-            if room["role"] == "owner":
+            owner = room["role"] == "owner"
+            if owner and not hand_over:
                 raise Invalid("the owner cannot leave the room")
-            c.execute("DELETE FROM members WHERE room_id = ? AND user_id = ?", (room_id, user_id))
-            agent_ids = [
-                r[0] for r in c.execute("SELECT id FROM agents WHERE user_id = ?", (user_id,)).fetchall()
-            ]
-            readers = [f"u:{user_id}"] + [f"a:{a}" for a in agent_ids]
-            for agent_id in agent_ids:
-                c.execute("DELETE FROM room_agents WHERE room_id = ? AND agent_id = ?", (room_id, agent_id))
-            for reader in readers:
-                c.execute("DELETE FROM cursors WHERE room_id = ? AND reader = ?", (room_id, reader))
-            # Listen tokens that cover this room end too (they cannot outlive membership).
-            for r in c.execute(
-                "SELECT id, rooms FROM listen_tokens WHERE user_id = ? AND revoked = 0", (user_id,)
-            ).fetchall():
-                if room_id in json.loads(r["rooms"]):
-                    c.execute("UPDATE listen_tokens SET revoked = 1 WHERE id = ?", (r["id"],))
+            self._drop_member(c, room_id, user_id)
+            heir = None
+            if owner:
+                heir = c.execute(
+                    "SELECT m.user_id, u.name FROM members m JOIN users u ON u.id = m.user_id"
+                    " WHERE m.room_id = ? ORDER BY m.joined_at, m.rowid LIMIT 1",
+                    (room_id,),
+                ).fetchone()
+                if heir is None:
+                    deleted_files = files.ids_in_room(c, room_id)
+                    c.execute("DELETE FROM rooms WHERE id = ?", (room_id,))
+                else:
+                    # A project room is one per owner and repo, so it becomes a plain room.
+                    c.execute(
+                        "UPDATE rooms SET owner_id = ?, project_key = NULL WHERE id = ?",
+                        (heir["user_id"], room_id),
+                    )
+                    c.execute(
+                        "UPDATE members SET role = 'owner' WHERE room_id = ? AND user_id = ?",
+                        (room_id, heir["user_id"]),
+                    )
+            deleted = owner and heir is None
+            if not deleted:
+                self._event(c, room_id, "left", user_id, "left")
+                if heir is not None:
+                    self._event(c, room_id, "owner-changed", heir["user_id"], "is now the owner")
+        self.folder.delete(deleted_files)
+        return {"deleted": deleted, "owner": person(heir["user_id"], heir["name"]) if heir else None}
+
+    def remove_member(self, user_id: str, room_id: str, member_id: str) -> None:
+        """Owner puts someone out. Only a new invitation brings them back."""
+        with self.db.tx() as c:
+            self._owner_room(c, user_id, room_id, "remove people")
+            if member_id == user_id:
+                raise Invalid("you cannot remove yourself; leave the room instead")
+            if not c.execute(
+                "SELECT 1 FROM members WHERE room_id = ? AND user_id = ?", (room_id, member_id)
+            ).fetchone():
+                raise NotFound("member not found")
+            self._drop_member(c, room_id, member_id)
+            # Their agent tokens for this room stop, and a sign-in that has not collected its
+            # token yet gets none, so nothing old works again after a new invitation.
+            c.execute(
+                "UPDATE agent_tokens SET revoked = 1 WHERE room_id = ? AND user_id = ?",
+                (room_id, member_id),
+            )
+            c.execute(
+                "UPDATE agent_devices SET status = 'denied'"
+                " WHERE room_id = ? AND user_id = ? AND status = 'approved'",
+                (room_id, member_id),
+            )
+            c.execute(
+                "UPDATE room_user_invites SET status = 'revoked', responded_at = ?"
+                " WHERE room_id = ? AND invitee_user_id = ? AND status = 'pending'",
+                (self.now(), room_id, member_id),
+            )
+            c.execute("UPDATE invites SET revoked = 1 WHERE room_id = ?", (room_id,))
+            self._event(c, room_id, "removed", member_id, "was removed")
+
+    def set_bots(self, user_id: str, room_id: str, bots: Any) -> tuple[list[dict[str, Any]], bool]:
+        """Replace the caller's own bot list. Returns (list, whether it changed)."""
+        if not isinstance(bots, list):
+            raise Invalid("bots must be a list")
+        if len(bots) > MAX_BOTS:
+            raise Invalid(f"at most {MAX_BOTS} bots")
+        cleaned: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for bot in bots:
+            name = bot.get("name") if isinstance(bot, dict) else None
+            if not isinstance(name, str) or not name.strip() or len(name.strip()) > NAME_MAX:
+                raise Invalid(f"every bot needs a name of 1-{NAME_MAX} characters")
+            is_open = bot.get("open", False)
+            if not isinstance(is_open, bool):
+                raise Invalid("open must be a boolean")
+            name = clean_display_name(name)
+            if name.lower() in seen:
+                raise Invalid("bot names must differ")
+            seen.add(name.lower())
+            cleaned.append({"name": name, "open": is_open})
+        with self.db.tx() as c:
+            self._room(c, user_id, room_id)
+            before = {
+                (r["name"], bool(r["open"]))
+                for r in c.execute(
+                    "SELECT name, open FROM room_bots WHERE room_id = ? AND user_id = ?",
+                    (room_id, user_id),
+                )
+            }
+            changed = before != {(b["name"], b["open"]) for b in cleaned}
+            if changed:
+                self._rate(user_id, "bots")
+                c.execute("DELETE FROM room_bots WHERE room_id = ? AND user_id = ?", (room_id, user_id))
+                c.executemany(
+                    "INSERT INTO room_bots (room_id, user_id, name, open, position) VALUES (?, ?, ?, ?, ?)",
+                    [(room_id, user_id, b["name"], int(b["open"]), i) for i, b in enumerate(cleaned)],
+                )
+                self._event(c, room_id, "bots", user_id, "changed their bots", wake=True)
+        return cleaned, changed
+
+    # ---- files -------------------------------------------------------
+
+    def check_upload(self, user_id: str, room_id: str, size: int) -> None:
+        """Before an upload is read: membership, the room's hourly count and its space."""
+        with self.db.read() as c:
+            self._room(c, user_id, room_id)
+            if size > self.file_max_bytes:
+                raise TooLarge(f"a file is at most {self.file_max_bytes // (1024 * 1024)} MB")
+            if files.room_bytes(c, room_id) + size > self.room_files_max_bytes:
+                raise TooLarge("this room has no space left for files")
+            self._rate(room_id, "file_upload")
+
+    def add_file(
+        self, user_id: str, room_id: str, part: Path, name: str | None, mime: str | None
+    ) -> dict[str, Any]:
+        """Keep an uploaded part as a file of this person. Membership is checked again: it can
+        have ended while the bytes arrived."""
+        size = part.stat().st_size
+        if not size:
+            raise Invalid("the file is empty")
+        row = {
+            "id": files.new_file_id(),
+            "name": files.clean_file_name(name),
+            "mime": files.clean_mime(mime),
+            "size": size,
+        }
+        with self.db.tx() as c:
+            self._room(c, user_id, room_id)
+            if files.room_bytes(c, room_id) + size > self.room_files_max_bytes:
+                raise TooLarge("this room has no space left for files")
+            files.add(
+                c,
+                file_id=row["id"],
+                room_id=room_id,
+                user_id=user_id,
+                name=row["name"],
+                mime=row["mime"],
+                size=size,
+                created_at=self.now(),
+            )
+            part.replace(self.folder.path(row["id"]))
+        return row
+
+    def file(self, user_id: str, room_id: str, file_id: str) -> tuple[dict[str, Any], Path]:
+        """A file a member may download. One that no message names yet is its uploader's only."""
+        with self.db.read() as c:
+            self._room(c, user_id, room_id)
+            row = files.get(c, room_id, file_id)
+        if not row or (row["message_id"] is None and row["user_id"] != user_id):
+            raise NotFound("file not found")
+        path = self.folder.path(row["id"])
+        if not path.is_file():
+            raise NotFound("file not found")
+        return row, path
 
     # ---- invites -----------------------------------------------------
 
@@ -1357,6 +1702,41 @@ class Store:
                 (room_id, self.now()),
             ).fetchall()
             return [dict(r) for r in rows]
+
+    def room_invites(self, user_id: str, room_id: str) -> dict[str, Any]:
+        """The invitations that can still be used: direct ones and links (owner only)."""
+        links = self.list_invites(user_id, room_id)
+        with self.db.read() as c:
+            self._owner_room(c, user_id, room_id, "see invites")
+            rows = c.execute(
+                "SELECT i.id, i.created_at, i.expires_at, u.id AS user_id, u.name, u.handle"
+                " FROM room_user_invites i JOIN users u ON u.id = i.invitee_user_id"
+                " LEFT JOIN members m ON m.room_id = i.room_id AND m.user_id = i.invitee_user_id"
+                " WHERE i.room_id = ? AND i.status = 'pending' AND i.expires_at > ? AND m.user_id IS NULL"
+                " ORDER BY i.created_at DESC, i.id DESC",
+                (room_id, self.now()),
+            ).fetchall()
+        return {
+            "invites": [
+                {
+                    "id": r["id"],
+                    "invitee": {**person(r["user_id"], r["name"]), "handle": r["handle"]},
+                    "created_at": iso(r["created_at"]),
+                    "expires_at": iso(r["expires_at"]),
+                }
+                for r in rows
+            ],
+            "links": [
+                {
+                    "id": r["id"],
+                    "uses": r["uses"],
+                    "max_uses": r["max_uses"],
+                    "created_at": iso(r["created_at"]),
+                    "expires_at": iso(r["expires_at"]),
+                }
+                for r in links
+            ],
+        }
 
     def revoke_invite(self, user_id: str, room_id: str, invite_id: int) -> None:
         with self.db.tx() as c:
@@ -1440,24 +1820,11 @@ class Store:
             )
             if not cur.rowcount:
                 raise InvalidInvite(INVITE_USED_UP)
-            now = self.now()
             c.execute(
                 "INSERT INTO members (room_id, user_id, role, joined_at) VALUES (?, ?, 'member', ?)",
-                (room_id, user_id, now),
+                (room_id, user_id, self.now()),
             )
-            name = c.execute("SELECT name FROM users WHERE id = ?", (user_id,)).fetchone()["name"]
-            messages.insert(
-                c,
-                room_id=room_id,
-                thread_id=None,
-                author_user_id=user_id,
-                author_agent_id=None,
-                body=f"{person_label(name, user_id)} joined",
-                mentions=[],
-                created_at=now,
-                system=True,
-                notify_agents=True,
-            )
+            self._event(c, room_id, "joined", user_id, "joined", wake=True)
         # A link join closes a direct invite for this person, so the old invite
         # cannot still be accepted after they are already in the room.
         c.execute(
@@ -1500,13 +1867,23 @@ class Store:
         thread: int | None = None,
         mentions: list[str] | None = None,
         checkin: bool = False,
+        key: str | None = None,
+        file_ids: list[str] | None = None,
     ) -> dict[str, Any]:
         """Post a message. agent_name=None posts as the person (web page only).
 
         checkin=True is a short "started work" post from an agent in a project room. It is
-        never wakes other agents."""
+        never wakes other agents. `key` makes a retry safe: the same author, room and key
+        return the first message. `file_ids` names the sender's uploaded files."""
         body = body if isinstance(body, str) else ""
-        if not body.strip():
+        if key is not None and not (isinstance(key, str) and 1 <= len(key) <= MESSAGE_KEY_MAX):
+            raise Invalid(f"key must be 1-{MESSAGE_KEY_MAX} characters")
+        file_ids = [] if file_ids is None else file_ids
+        if not (isinstance(file_ids, list) and all(isinstance(f, str) for f in file_ids)):
+            raise Invalid("files must be a list of file ids")
+        if len(file_ids) > files.FILES_PER_MESSAGE or len(set(file_ids)) != len(file_ids):
+            raise Invalid(f"a message has at most {files.FILES_PER_MESSAGE} different files")
+        if not body.strip() and not file_ids:
             raise Invalid("message body is empty")
         if len(body) > BODY_MAX:
             raise Invalid(f"message body is longer than {BODY_MAX} characters")
@@ -1517,6 +1894,10 @@ class Store:
         with self.db.tx() as c:
             room = self._room(c, user_id, room_id)
             agent = self._agent(c, user_id, agent_name, True) if agent_name is not None else None
+            if key is not None:
+                first_try = messages.by_key(c, room_id, user_id, agent["id"] if agent else None, key)
+                if first_try:
+                    return public_message(first_try)
             self._rate(user_id, "send")
             thread_id = None
             if thread is not None:
@@ -1541,7 +1922,10 @@ class Store:
                 mentions=parse_mentions(body, mentions),
                 created_at=self.now(),
                 checkin=checkin,
+                client_key=key,
             )
+            if not files.attach(c, room_id, user_id, msg_id, file_ids):
+                raise NotFound("file not found")
             reader = f"a:{agent['id']}" if agent else f"u:{user_id}"
             if agent:
                 self._touch_agent(c, room_id, agent["id"])
@@ -2286,6 +2670,11 @@ class Store:
             c.execute("DELETE FROM agent_devices WHERE expires_at <= ?", (now,))
             c.execute("DELETE FROM agent_tokens WHERE expires_at <= ?", (now,))
             c.execute("DELETE FROM listen_tokens WHERE expires_at <= ?", (now,))
+            c.execute("DELETE FROM handle_holds WHERE held_until <= ?", (now,))
+            gone = files.purge(c, now)
+            kept = files.all_ids(c)
+        self.folder.delete(gone)
+        self.folder.sweep(kept, time.time() - files.UNNAMED_SECONDS)
         return removed
 
     # ---- contacts, direct user invites, and agent opt-in -------------
@@ -2317,6 +2706,7 @@ class Store:
         explicitly_added: bool,
         target_knows_viewer: bool,
         opted_in_agents: list[str] | None = None,
+        via: str | None = "email",
     ) -> dict[str, Any]:
         uid = user_row["id"]
         name = user_row["name"]
@@ -2341,7 +2731,9 @@ class Store:
         return {
             "id": uid,
             "name": name,
-            "email": email,
+            # Someone found by alias or ID keeps their email to themselves until you share a room.
+            "email": email if shared_rooms > 0 or via == "email" else None,
+            "handle": user_row["handle"],
             "tag": user_tag(uid),
             "label": person_label(name, uid),
             "source": source,
@@ -2369,10 +2761,10 @@ class Store:
                 "   ON m2.room_id = m1.room_id AND m2.user_id != m1.user_id"
                 "   WHERE m1.user_id = ? GROUP BY m2.user_id"
                 " ),"
-                " added AS (SELECT contact_user_id AS uid FROM contacts WHERE user_id = ?),"
+                " added AS (SELECT contact_user_id AS uid, via FROM contacts WHERE user_id = ?),"
                 " rev AS (SELECT user_id AS uid FROM contacts WHERE contact_user_id = ?),"
                 " all_c AS (SELECT uid FROM shared UNION SELECT uid FROM added)"
-                " SELECT u.id, u.name, u.email,"
+                " SELECT u.id, u.name, u.email, u.handle, a.via,"
                 "   COALESCE(s.shared_rooms, 0) AS shared_rooms,"
                 "   CASE WHEN a.uid IS NOT NULL THEN 1 ELSE 0 END AS explicitly_added,"
                 "   CASE WHEN COALESCE(s.shared_rooms, 0) > 0 OR rv.uid IS NOT NULL THEN 1 ELSE 0 END AS knows_viewer"
@@ -2414,7 +2806,9 @@ class Store:
                 uid = r["id"]
                 if q:
                     name_l = (r["name"] or "").lower()
-                    email_l = (r["email"] or "").lower()
+                    # A search must not reveal an email the record hides.
+                    shown = int(r["shared_rooms"]) > 0 or r["via"] == "email"
+                    email_l = (r["email"] or "").lower() if shown else ""
                     if q not in name_l and q not in email_l:
                         continue
                 knows_viewer = bool(r["knows_viewer"])
@@ -2427,24 +2821,40 @@ class Store:
                         explicitly_added=bool(r["explicitly_added"]),
                         target_knows_viewer=knows_viewer,
                         opted_in_agents=agents_by_user.get(uid, []),
+                        via=r["via"],
                     )
                 )
             return out
 
-    def add_contact_by_email(self, user_id: str, email: str) -> dict[str, Any]:
-        """Add an existing Rooms user (with a verified stored email) to caller's contacts."""
-        if not isinstance(email, str):
-            raise Invalid("email must be text")
-        cleaned = email.strip().lower()
-        if not cleaned or len(cleaned) > EMAIL_MAX or not _EMAIL_RE.match(cleaned):
-            raise Invalid("a valid email address is required")
+    def add_contact(
+        self, user_id: str, *, email: Any = None, handle: Any = None, code: Any = None
+    ) -> dict[str, Any]:
+        """Add an existing Rooms user to caller's contacts, by exactly one of email, alias or ID.
+        A miss is the same "user not found" every way, and every try counts before the lookup."""
+        given = [(k, v) for k, v in (("email", email), ("handle", handle), ("code", code)) if v is not None]
+        if len(given) != 1:
+            raise Invalid("give exactly one of email, handle or code")
+        via, raw = given[0]
+        if not isinstance(raw, str):
+            raise Invalid(f"{via} must be text")
+        if via == "email":
+            wanted = raw.strip().lower()
+            if not wanted or len(wanted) > EMAIL_MAX or not _EMAIL_RE.match(wanted):
+                raise Invalid("a valid email address is required")
+            where = "lower(trim(email)) = ? AND trim(email) != ''"
+        elif via == "handle":
+            wanted = normalize_handle(raw)
+            where = "handle = ?"
+        else:
+            wanted = normalize_code(raw)
+            where = "code = ?"
+        if not wanted:
+            raise Invalid(f"that is not a valid {via}")
         now = self.now()
         with self.db.tx() as c:
             self._rate(user_id, "contact_add")
             matches = c.execute(
-                "SELECT id, name, email FROM users"
-                " WHERE lower(trim(email)) = ? AND trim(email) != ''",
-                (cleaned,),
+                f"SELECT id, name, email, handle FROM users WHERE {where}", (wanted,)
             ).fetchall()
             if not matches:
                 raise NotFound("user not found")
@@ -2460,9 +2870,14 @@ class Store:
                 raise Invalid("cannot add yourself as a contact")
             target_id = target["id"]
             already = c.execute(
-                "SELECT 1 FROM contacts WHERE user_id = ? AND contact_user_id = ?",
+                "SELECT via FROM contacts WHERE user_id = ? AND contact_user_id = ?",
                 (user_id, target_id),
             ).fetchone()
+            if already and via == "email" and already["via"] != "email":
+                c.execute(
+                    "UPDATE contacts SET via = 'email' WHERE user_id = ? AND contact_user_id = ?",
+                    (user_id, target_id),
+                )
             if not already:
                 count = c.execute(
                     "SELECT COUNT(*) FROM contacts WHERE user_id = ?", (user_id,)
@@ -2470,8 +2885,8 @@ class Store:
                 if count >= MAX_EXPLICIT_CONTACTS:
                     raise Invalid(f"you have {MAX_EXPLICIT_CONTACTS} contacts already; remove one first")
                 c.execute(
-                    "INSERT INTO contacts (user_id, contact_user_id, created_at) VALUES (?, ?, ?)",
-                    (user_id, target_id, now),
+                    "INSERT INTO contacts (user_id, contact_user_id, created_at, via) VALUES (?, ?, ?, ?)",
+                    (user_id, target_id, now, via),
                 )
             shared = c.execute(
                 "SELECT COUNT(DISTINCT m2.room_id) FROM members m1 JOIN members m2"
@@ -2491,6 +2906,7 @@ class Store:
                 shared_rooms=int(shared),
                 explicitly_added=True,
                 target_knows_viewer=int(shared) > 0 or reverse,
+                via="email" if already and already["via"] == "email" else via,
             )
 
     def remove_contact(self, user_id: str, contact_user_id: str) -> None:
@@ -2521,7 +2937,7 @@ class Store:
             if not self._is_contact(c, user_id, target_id):
                 raise NotFound("contact not found")
             target = c.execute(
-                "SELECT id, name FROM users WHERE id = ?", (target_id,)
+                "SELECT id, name, handle FROM users WHERE id = ?", (target_id,)
             ).fetchone()
             if not target:
                 raise NotFound("contact not found")
@@ -2544,12 +2960,7 @@ class Store:
                     "id": existing["id"],
                     "room_id": room["id"],
                     "room_name": room["name"],
-                    "invitee": {
-                        "id": target["id"],
-                        "name": target["name"],
-                        "tag": user_tag(target["id"]),
-                        "label": person_label(target["name"], target["id"]),
-                    },
+                    "invitee": {**person(target["id"], target["name"]), "handle": target["handle"]},
                     "status": existing["status"],
                     "created_at": iso(existing["created_at"]),
                     "expires_at": iso(existing["expires_at"]),
@@ -2576,12 +2987,7 @@ class Store:
                 "id": invite_id,
                 "room_id": room["id"],
                 "room_name": room["name"],
-                "invitee": {
-                    "id": target["id"],
-                    "name": target["name"],
-                    "tag": user_tag(target["id"]),
-                    "label": person_label(target["name"], target["id"]),
-                },
+                "invitee": {**person(target["id"], target["name"]), "handle": target["handle"]},
                 "status": "pending",
                 "created_at": iso(now),
                 "expires_at": iso(expires_at),
@@ -2594,7 +3000,7 @@ class Store:
         with self.db.read() as c:
             rows = c.execute(
                 "SELECT i.id, i.room_id, r.name AS room_name, i.inviter_user_id,"
-                " u.name AS inviter_name, i.status, i.created_at, i.expires_at"
+                " u.name AS inviter_name, u.handle AS inviter_handle, i.status, i.created_at, i.expires_at"
                 " FROM room_user_invites i"
                 " JOIN rooms r ON r.id = i.room_id"
                 " JOIN users u ON u.id = i.inviter_user_id"
@@ -2610,10 +3016,8 @@ class Store:
                     "room_id": r["room_id"],
                     "room_name": r["room_name"],
                     "inviter": {
-                        "id": r["inviter_user_id"],
-                        "name": r["inviter_name"],
-                        "tag": user_tag(r["inviter_user_id"]),
-                        "label": person_label(r["inviter_name"], r["inviter_user_id"]),
+                        **person(r["inviter_user_id"], r["inviter_name"]),
+                        "handle": r["inviter_handle"],
                     },
                     "status": r["status"],
                     "created_at": iso(r["created_at"]),
@@ -2635,7 +3039,7 @@ class Store:
     ) -> sqlite3.Row:
         row = c.execute(
             "SELECT i.id, i.room_id, i.inviter_user_id, i.status, i.created_at, i.expires_at,"
-            " r.name AS room_name, u.name AS inviter_name"
+            " r.name AS room_name, u.name AS inviter_name, u.handle AS inviter_handle"
             " FROM room_user_invites i"
             " JOIN rooms r ON r.id = i.room_id"
             " JOIN users u ON u.id = i.inviter_user_id"
@@ -2653,10 +3057,8 @@ class Store:
             "room_id": row["room_id"],
             "room_name": row["room_name"],
             "inviter": {
-                "id": row["inviter_user_id"],
-                "name": row["inviter_name"],
-                "tag": user_tag(row["inviter_user_id"]),
-                "label": person_label(row["inviter_name"], row["inviter_user_id"]),
+                **person(row["inviter_user_id"], row["inviter_name"]),
+                "handle": row["inviter_handle"],
             },
             "status": status,
             "created_at": iso(row["created_at"]),
@@ -2692,6 +3094,7 @@ class Store:
                         " VALUES (?, ?, 'member', ?)",
                         (room_id, user_id, now),
                     )
+                    self._event(c, room_id, "joined", user_id, "joined", wake=True)
                 cur = c.execute(
                     "UPDATE room_user_invites SET status = 'accepted', responded_at = ?"
                     " WHERE id = ? AND status = 'pending'",
