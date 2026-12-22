@@ -296,8 +296,30 @@ def test_pause_rename_and_web_owner_still_cannot_leave(server: Live):
         assert a.post(root + "/settings", json={"name": 4}).status_code == 400
         assert a.post(root + "/settings", json={"name": " New   name "}).json()["room"]["name"] == "New name"
         a.post(root + "/settings", json={"name": "New name"})  # no change, no message
-        assert events(b, room) == [("joined", "Bob"), ("renamed", "Alice")]
+        assert events(b, room) == [
+            ("joined", "Bob"),
+            ("paused", "Alice"),
+            ("resumed", "Alice"),
+            ("renamed", "Alice"),
+        ]
         assert server.web("alice").post(f"/r/{room}/leave").status_code == 400
+
+
+async def test_pause_and_resume_wake_a_waiting_member(server: Live):
+    with api(server, "alice") as a, api(server, "bob") as b:
+        room = a.post("/rooms", json={"name": "Stop"}).json()["room"]["id"]
+        root = f"/rooms/{room}"
+        b.post("/join", json={"invite": a.post(root + "/invite", json={}).json()["invite"]})
+        for action, paused, kind in [("pause", True, "paused"), ("resume", False, "resumed")]:
+            since = b.get(root + "/messages", params={"since": 0}).json()["messages"][-1]["id"]
+            waiting = wait_async(server, "bob", f"{root}/wait?since={since}&timeout=20")
+            await asyncio.sleep(0.5)
+            a.post(f"{root}/{action}")
+            woke = (await asyncio.wait_for(waiting, 5)).json()
+            assert woke["room"]["paused"] is paused
+            assert [m["event"]["type"] for m in woke["messages"]] == [kind]
+            a.post(f"{root}/{action}")  # no change, no message
+            assert [t for t, _ in events(b, room)].count(kind) == 1
 
 
 async def test_messages_carry_author_id_agent_and_event(server: Live):

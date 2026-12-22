@@ -1435,8 +1435,15 @@ class Store:
             return self._room(c, user_id, room_id)
 
     def pause(
-        self, user_id: str, room_id: str, reason: str | None = None, *, owner_only: bool = False
+        self,
+        user_id: str,
+        room_id: str,
+        reason: str | None = None,
+        *,
+        owner_only: bool = False,
+        notify: bool = False,
     ) -> None:
+        """`notify` also writes a system event, so that waiting clients learn of it at once."""
         user = self.get_user(user_id)
         reason = (reason or "").strip()[:200] or f"paused by {user['name'] if user else 'a member'}"
         with self.db.tx() as c:
@@ -1444,9 +1451,14 @@ class Store:
                 self._owner_room(c, user_id, room_id, "pause the room")
             else:
                 self._room(c, user_id, room_id)
+            was = c.execute("SELECT paused FROM rooms WHERE id = ?", (room_id,)).fetchone()["paused"]
             c.execute("UPDATE rooms SET paused = 1, paused_reason = ? WHERE id = ?", (reason, room_id))
+            if notify and not was:
+                self._event(c, room_id, "paused", user_id, "paused all bots", wake=True)
 
-    def resume(self, user_id: str, room_id: str, *, owner_only: bool = False) -> dict[str, Any]:
+    def resume(
+        self, user_id: str, room_id: str, *, owner_only: bool = False, notify: bool = False
+    ) -> dict[str, Any]:
         """Unpause. Any member may on the web page; agents (MCP) need
         the owner, so one member's agent cannot undo a pause on its own."""
         with self.db.tx() as c:
@@ -1454,10 +1466,13 @@ class Store:
                 self._owner_room(c, user_id, room_id, "resume the room")
             else:
                 self._room(c, user_id, room_id)
+            was = c.execute("SELECT paused FROM rooms WHERE id = ?", (room_id,)).fetchone()["paused"]
             c.execute(
                 "UPDATE rooms SET paused = 0, paused_reason = NULL WHERE id = ?",
                 (room_id,),
             )
+            if notify and was:
+                self._event(c, room_id, "resumed", user_id, "resumed the bots", wake=True)
             return self._room(c, user_id, room_id)
 
     def _event(

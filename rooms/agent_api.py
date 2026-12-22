@@ -907,7 +907,7 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
     async def room_resume(request: Request) -> Response:
         g = grant(request)
         room_id = scoped_room(request)
-        room = store.resume(g["user_id"], room_id, owner_only=True)
+        room = store.resume(g["user_id"], room_id, owner_only=True, notify=True)
         app.notifier.bump(room_id)
         return JSONResponse({"room": store.room_summary(room)})
 
@@ -1008,7 +1008,7 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
     @api("/api/v1/rooms/{room_id}/pause", ["POST"])
     async def room_pause(request: Request) -> Response:
         user_id, room_id = member_call(request)
-        store.pause(user_id, room_id, owner_only=True)
+        store.pause(user_id, room_id, owner_only=True, notify=True)
         app.notifier.bump(room_id)
         return JSONResponse({"room": summary(user_id, room_id)})
 

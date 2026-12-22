@@ -415,9 +415,11 @@ the same `404` as a missing room; owner-only routes answer `403` to members.
   `GET /rooms/{id}/files/{file_id}`: members only, always an attachment. Files go with their message
   (retention) and their room.
 - Messages: `author_id`, `agent` (name or null), `event` (null or `{type, user}` with `type` one of
-  `joined`, `left`, `removed`, `renamed`, `owner-changed`, `bots`) and `files: [{id,name,mime,size}]`.
+  `joined`, `left`, `removed`, `renamed`, `owner-changed`, `bots`, `paused`, `resumed`) and `files: [{id,name,mime,size}]`.
   Sending takes `key` (at most 80 characters): the same author, room and key return the first
   message. The body may be empty when `files` is given.
+- `POST /rooms/{id}/pause` and `/resume` write `paused` or `resumed` when the state changes, so that a
+  waiting server learns of it at once.
 
 ## Planned design: push notifications to a user ID
 
