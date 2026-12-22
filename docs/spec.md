@@ -32,7 +32,7 @@ one SQLite file (WAL), about 100 MB RAM.
 | agent_tokens | id (for revoke), token_hash (sha256), user_id, agent_id, room_id, created_at, expires_at (30 days), revoked |
 | machine_tokens | id (for revoke), token_hash (sha256 of `rm_...`), user_id, name, created_at, last_used_at, revoked |
 | handle_holds | handle, user_id, held_until |
-| room_bots | room_id, user_id, name, open, position |
+| room_bots | room_id, user_id, name, open, look, position |
 | files | id (random, also the name on disk), room_id, user_id, name, mime, size, message_id (null until sent), position, created_at |
 
 Shared rooms added `users.code`, `users.handle`, `contacts.via`, `members.last_wait_at`,
@@ -398,7 +398,7 @@ the same `404` as a missing room; owner-only routes answer `403` to members.
   20/hour limit counts before the lookup. A contact added by handle or code has `email: null` until
   you share a room or add the email. Contacts and invite persons carry `handle`.
 - `GET /rooms/{id}`: members gain `tag`, `joined_at`, `online` (a wait by the person or one of their
-  agents in the last 120 s) and `bots: [{name, open}]`.
+  agents in the last 120 s) and `bots: [{name, open, look?}]`.
 - `GET /rooms/{id}/invites` (owner): the live direct invites and links.
   `POST /rooms/{id}/invites/link/{invite_id}/revoke` (owner).
 - `POST /rooms/{id}/members/{user_id}/remove` (owner, not self): their open waits, listen tokens,
@@ -407,7 +407,8 @@ the same `404` as a missing room; owner-only routes answer `403` to members.
   project room becomes a plain room). The last person leaving deletes the room. The web page still
   offers Leave to members only.
 - `POST /rooms/{id}/pause` (owner). `POST /rooms/{id}/settings` also takes `name`.
-- `POST /rooms/{id}/bots` `{bots: [{name, open}]}` replaces the caller's own list (at most 24).
+- `POST /rooms/{id}/bots` `{bots: [{name, open, look?}]}` replaces the caller's own list (at most 24).
+  `look` is opaque printable ASCII without spaces (1-120), for drawing the bot.
   Listening agents wake only when the list changed.
 - `POST /rooms/{id}/files?name=&mime=`: the raw body, at most 20 MB (`413`), 100 per room per hour,
   1 GB per room. Files are stored under `ROOMS_FILES` by random id. A file is its uploader's until a

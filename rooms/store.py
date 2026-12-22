@@ -97,6 +97,7 @@ RESERVED_HANDLES = frozenset(
 )
 MESSAGE_KEY_MAX = 80
 MAX_BOTS = 24
+BOT_LOOK = re.compile(r"[\x21-\x7e]{1,120}")
 _HANDLE_RE = re.compile(r"[a-z0-9][a-z0-9_-]{2,23}")
 
 STATUSES = ("working", "done", "needs_you")
@@ -1318,10 +1319,13 @@ class Store:
             ).fetchall()
             bots: dict[str, list[dict[str, Any]]] = defaultdict(list)
             for b in c.execute(
-                "SELECT user_id, name, open FROM room_bots WHERE room_id = ? ORDER BY position",
+                "SELECT user_id, name, open, look FROM room_bots WHERE room_id = ? ORDER BY position",
                 (room_id,),
             ):
-                bots[b["user_id"]].append({"name": b["name"], "open": bool(b["open"])})
+                bot: dict[str, Any] = {"name": b["name"], "open": bool(b["open"])}
+                if b["look"]:
+                    bot["look"] = b["look"]
+                bots[b["user_id"]].append(bot)
             out = []
             for r in rows:
                 seen = max(r["last_wait_at"] or 0, r["agent_listen_at"] or 0)
@@ -1607,23 +1611,32 @@ class Store:
             if name.lower() in seen:
                 raise Invalid("bot names must differ")
             seen.add(name.lower())
-            cleaned.append({"name": name, "open": is_open})
+            entry: dict[str, Any] = {"name": name, "open": is_open}
+            look = bot.get("look")
+            if look is not None:
+                if not isinstance(look, str) or not BOT_LOOK.fullmatch(look):
+                    raise Invalid("look must be 1-120 printable ASCII characters without spaces")
+                entry["look"] = look
+            cleaned.append(entry)
         with self.db.tx() as c:
             self._room(c, user_id, room_id)
             before = {
-                (r["name"], bool(r["open"]))
+                (r["name"], bool(r["open"]), r["look"])
                 for r in c.execute(
-                    "SELECT name, open FROM room_bots WHERE room_id = ? AND user_id = ?",
+                    "SELECT name, open, look FROM room_bots WHERE room_id = ? AND user_id = ?",
                     (room_id, user_id),
                 )
             }
-            changed = before != {(b["name"], b["open"]) for b in cleaned}
+            changed = before != {(b["name"], b["open"], b.get("look")) for b in cleaned}
             if changed:
                 self._rate(user_id, "bots")
                 c.execute("DELETE FROM room_bots WHERE room_id = ? AND user_id = ?", (room_id, user_id))
                 c.executemany(
-                    "INSERT INTO room_bots (room_id, user_id, name, open, position) VALUES (?, ?, ?, ?, ?)",
-                    [(room_id, user_id, b["name"], int(b["open"]), i) for i, b in enumerate(cleaned)],
+                    "INSERT INTO room_bots (room_id, user_id, name, open, look, position) VALUES (?, ?, ?, ?, ?, ?)",
+                    [
+                        (room_id, user_id, b["name"], int(b["open"]), b.get("look"), i)
+                        for i, b in enumerate(cleaned)
+                    ],
                 )
                 self._event(c, room_id, "bots", user_id, "changed their bots", wake=True)
         return cleaned, changed

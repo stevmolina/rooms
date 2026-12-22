@@ -267,12 +267,14 @@ CREATE TABLE IF NOT EXISTS handle_holds (
     held_until  INTEGER NOT NULL
 );
 
--- The bots a member says they brought to a room. Names only: the bots run on the member's side.
+-- The bots a member says they brought to a room: the bots run on the member's side.
+-- `look` is opaque text the client uses to draw the bot.
 CREATE TABLE IF NOT EXISTS room_bots (
     room_id   TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
     user_id   TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     name      TEXT NOT NULL,
     open      INTEGER NOT NULL DEFAULT 0 CHECK (open IN (0, 1)),
+    look      TEXT,
     position  INTEGER NOT NULL,
     PRIMARY KEY (room_id, user_id, name)
 );

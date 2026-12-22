@@ -374,6 +374,20 @@ async def test_bots_list_and_wake_only_on_change(server: Live):
             assert a.post(root + "/bots", json={"bots": bad}).status_code == 400, bad
 
 
+def test_bot_look_is_kept_shown_and_checked(server: Live):
+    with api(server, "alice") as a:
+        root = f"/rooms/{a.post('/rooms', json={'name': 'Looks'}).json()['room']['id']}"
+        bots = [{"name": "Ledger", "open": True, "look": "agent-1;320;#ff66aa"}]
+        assert a.post(root + "/bots", json={"bots": bots}).json() == {"bots": bots, "changed": True}
+        assert a.get(root).json()["members"][0]["bots"] == bots
+        assert a.post(root + "/bots", json={"bots": bots}).json()["changed"] is False
+        other = [{**bots[0], "look": "x" * 120}]
+        assert a.post(root + "/bots", json={"bots": other}).json()["changed"] is True
+        for bad in ["", "x" * 121, "a b", "a\n", "é", 1]:
+            body = {"bots": [{"name": "Ledger", "look": bad}]}
+            assert a.post(root + "/bots", json=body).status_code == 400, bad
+
+
 def test_file_upload_download_and_who_may_name_it(server: Live):
     with api(server, "alice") as a, api(server, "bob") as b, api(server, "carol") as c:
         room = a.post("/rooms", json={"name": "Files"}).json()["room"]["id"]
