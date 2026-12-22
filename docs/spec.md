@@ -31,6 +31,12 @@ one SQLite file (WAL), about 100 MB RAM.
 | agent_devices | id, device_hash (sha256), user_code (`BCDF-GHJK`), invite_id, agent_name, status (pending, approved, denied, issued), user_id, room_id, agent_id, last_poll, created_at, expires_at |
 | agent_tokens | id (for revoke), token_hash (sha256), user_id, agent_id, room_id, created_at, expires_at (30 days), revoked |
 | machine_tokens | id (for revoke), token_hash (sha256 of `rm_...`), user_id, name, created_at, last_used_at, revoked |
+| handle_holds | handle, user_id, held_until |
+| room_bots | room_id, user_id, name, open, position |
+| files | id (random, also the name on disk), room_id, user_id, name, mime, size, message_id (null until sent), position, created_at |
+
+Shared rooms added `users.code`, `users.handle`, `contacts.via`, `members.last_wait_at`,
+`messages.event` and `messages.client_key` (see Shared rooms below).
 
 Unique index `rooms_project` on `rooms(owner_id, project_key) WHERE project_key IS NOT NULL`, created after the column migrations run.
 
@@ -377,6 +383,42 @@ A user's contacts are the union of (a) people who share at least one room with t
   entries at `50` per user.
 - `DELETE /api/v1/me/agents/opt-in/{agent_name}`: Removes an entry (`404` if absent).
 
+## Shared rooms (`/api/v1`)
+
+Additive, for clients that run one chat per room with several people and their bots. These routes
+take a person's token (user, integration or machine token), never an agent token. A non-member gets
+the same `404` as a missing room; owner-only routes answer `403` to members.
+
+- `GET /me`: `features: ["handles","members","bots","files","once"]`. `user` gains `code` (stable,
+  random, 8 Crockford base32 characters shown `XXXX-XXXX`) and `handle` (null or a unique alias).
+- `POST /me/handle` `{handle}`: 3-24 of `[a-z0-9_-]`, starting with a letter or digit, stored in
+  lower case. `409` when taken or reserved; 5 changes a day and 20 tries an hour. The old alias stays
+  held for its owner for 30 days.
+- `POST /contacts` takes exactly one of `email`, `handle`, `code`. A miss is the same `404`, and the
+  20/hour limit counts before the lookup. A contact added by handle or code has `email: null` until
+  you share a room or add the email. Contacts and invite persons carry `handle`.
+- `GET /rooms/{id}`: members gain `tag`, `joined_at`, `online` (a wait by the person or one of their
+  agents in the last 120 s) and `bots: [{name, open}]`.
+- `GET /rooms/{id}/invites` (owner): the live direct invites and links.
+  `POST /rooms/{id}/invites/link/{invite_id}/revoke` (owner).
+- `POST /rooms/{id}/members/{user_id}/remove` (owner, not self): their open waits, listen tokens,
+  agent tokens for the room and pending invites end, and every live link is revoked.
+- `POST /rooms/{id}/leave`: an owner who leaves passes the room to the longest-standing member (a
+  project room becomes a plain room). The last person leaving deletes the room. The web page still
+  offers Leave to members only.
+- `POST /rooms/{id}/pause` (owner). `POST /rooms/{id}/settings` also takes `name`.
+- `POST /rooms/{id}/bots` `{bots: [{name, open}]}` replaces the caller's own list (at most 24).
+  Listening agents wake only when the list changed.
+- `POST /rooms/{id}/files?name=&mime=`: the raw body, at most 20 MB (`413`), 100 per room per hour,
+  1 GB per room. Files are stored under `ROOMS_FILES` by random id. A file is its uploader's until a
+  message in that room names it (`files: [id]`, at most 10); unnamed files go after a day.
+  `GET /rooms/{id}/files/{file_id}`: members only, always an attachment. Files go with their message
+  (retention) and their room.
+- Messages: `author_id`, `agent` (name or null), `event` (null or `{type, user}` with `type` one of
+  `joined`, `left`, `removed`, `renamed`, `owner-changed`, `bots`) and `files: [{id,name,mime,size}]`.
+  Sending takes `key` (at most 80 characters): the same author, room and key return the first
+  message. The body may be empty when `files` is given.
+
 ## Planned design: push notifications to a user ID
 
 Rooms does not yet send mobile or web push notifications when a user receives a direct invite or
@@ -407,6 +449,6 @@ storing a `user_id -> device` table in D1.
 
 ## Out of scope for v1
 
-End-to-end encryption, public rooms, file attachments, editing or deleting messages, push
-notifications (planned above), member removal by the owner (a member can leave), more than one
+End-to-end encryption, public rooms, editing or deleting messages, push
+notifications (planned above), more than one
 server process.
