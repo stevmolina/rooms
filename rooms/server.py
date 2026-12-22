@@ -11,7 +11,7 @@ import logging
 import re
 import time
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
@@ -50,6 +50,25 @@ class App:
     user_verifier: TokenVerifier | None = None
     workos_transport: httpx.AsyncBaseTransport | None = None
     memory: RoomMemory = field(init=False)
+
+    @asynccontextmanager
+    async def person_waiting(self, user_id: str, room_id: str) -> AsyncIterator[None]:
+        """A person holds a wait in this room: they show as online while it lasts."""
+
+        async def beat() -> None:
+            while True:
+                await asyncio.sleep(self.listening.heartbeat_seconds)
+                self.store.touch_person(user_id, room_id)
+
+        self.store.touch_person(user_id, room_id)
+        task = asyncio.create_task(beat())
+        try:
+            yield
+        finally:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+            self.store.touch_person(user_id, room_id)
 
     def __post_init__(self) -> None:
         self.memory = RoomMemory(self.store)
@@ -133,7 +152,8 @@ def check_dev_host(settings: Settings) -> None:
 def build_server(settings: Settings | None = None) -> FastMCP:
     settings = settings or Settings.from_env()
     check_dev_host(settings)
-    app = App(settings=settings, store=Store(Database(settings.db_path)))
+    store = Store(Database(settings.db_path), files_dir=settings.files_path or None)
+    app = App(settings=settings, store=store)
 
     @asynccontextmanager
     async def lifespan(_: FastMCP) -> AsyncIterator[dict]:

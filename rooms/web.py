@@ -3335,12 +3335,13 @@ Explain that this connects their account across their rooms. For one room only, 
         try:
             store.room(uid, room_id)
             after = as_int(request.query_params.get("after"), 0) or 0
-            msgs = await app.notifier.wait_for(
-                uid,
-                lambda: [room_id],
-                lambda: store.after_for_person(uid, room_id, after),
-                POLL_TIMEOUT,
-            )
+            async with app.person_waiting(uid, room_id):
+                msgs = await app.notifier.wait_for(
+                    uid,
+                    lambda: [room_id],
+                    lambda: store.after_for_person(uid, room_id, after),
+                    POLL_TIMEOUT,
+                )
             room = store.room(uid, room_id)
         except NotFound:
             return JSONResponse({"error": ROOM_NOT_FOUND}, status_code=404)
@@ -3437,7 +3438,9 @@ Explain that this connects their account across their rooms. For one room only, 
 
     @route("/r/{room_id}/leave", ["POST"], post=True)
     async def room_leave(request: Request) -> Response:
-        store.leave(sess(request)["user"]["id"], request.path_params["room_id"])
+        room_id = request.path_params["room_id"]
+        store.leave(sess(request)["user"]["id"], room_id)
+        app.notifier.bump(room_id)  # their open waits end now
         return redirect("/rooms")
 
     # ---- invites -----------------------------------------------------

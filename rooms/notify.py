@@ -18,7 +18,7 @@ from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from typing import Any
 
-from .store import RoomsError, Store
+from .store import ROOM_NOT_FOUND, NotFound, RoomsError, Store
 
 MAX_WAIT = 600.0  # the longest one hold may last; the default hold is 50 s
 MAX_WAITS_PER_USER = 10
@@ -111,10 +111,20 @@ class Notifier:
         rooms: list[str] | None = None,
         timeout: float = 50,
     ) -> list[dict[str, Any]]:
-        """New messages from others for this agent, or [] at timeout."""
-        return await self.wait_for(
-            user_id,
-            lambda: store.member_rooms(user_id, rooms),
-            lambda: store.take_for_agent(user_id, agent_id, rooms),
-            timeout,
-        )
+        """New messages from others for this agent, or [] at timeout. A wait ends at once when
+        one of its rooms is lost (removed, left, deleted); with none of the named rooms left it
+        is NotFound."""
+        held = set(store.member_rooms(user_id, rooms))
+        lost = object()
+
+        def check() -> list[Any]:
+            if held - set(store.member_rooms(user_id, rooms)):
+                return [lost]
+            return store.take_for_agent(user_id, agent_id, rooms)
+
+        found = await self.wait_for(user_id, lambda: store.member_rooms(user_id, rooms), check, timeout)
+        if found != [lost]:
+            return found
+        if rooms and not store.member_rooms(user_id, rooms):
+            raise NotFound(ROOM_NOT_FOUND)
+        return store.take_for_agent(user_id, agent_id, rooms)

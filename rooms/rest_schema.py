@@ -16,6 +16,8 @@ FIELDS = {
         "checkin": "boolean",
         "status": "string",
         "status_note": "string",
+        "key": "string",
+        "files": "array",
     },
     "set_status": {"status": "string", "note": "string"},
     "memory_update": {
@@ -25,6 +27,7 @@ FIELDS = {
         "base_version": "integer",
     },
     "room_settings": {
+        "name": "string",
         "notice": "string",
         "retention_days": "integer",
     },
@@ -32,7 +35,9 @@ FIELDS = {
     "task_action": {"minutes": "integer", "reason": "string"},
     "listen": {"hours": "number"},
     "mark_read": {"cursor": "integer"},
-    "contacts_add": {"email": "string"},
+    "contacts_add": {"email": "string", "handle": "string", "code": "string"},
+    "handle_set": {"handle": "string"},
+    "room_bots": {"bots": "array"},
     "room_invite_user": {"user_id": "string"},
     "agent_opt_in_set": {"agent": "string", "allow_contacts": "boolean"},
     "project_room": {"key": "string", "since": "integer", "limit": "integer"},
@@ -45,7 +50,8 @@ REQUIRED = {
     "set_status": ["status"],
     "task_create": ["title"],
     "mark_read": ["cursor"],
-    "contacts_add": ["email"],
+    "handle_set": ["handle"],
+    "room_bots": ["bots"],
     "room_invite_user": ["user_id"],
     "agent_opt_in_set": ["agent", "allow_contacts"],
     "project_room": ["key"],
@@ -57,6 +63,16 @@ QUERIES = {
     "memory_get": {"history": "boolean", "format": "string"},
     "tasks_list": {"status": "string"},
     "contacts_list": {"q": "string"},
+    "file_upload": {"name": "string", "mime": "string"},
+}
+
+
+_ITEMS = {
+    "bots": {
+        "type": "object",
+        "properties": {"name": {"type": "string"}, "open": {"type": "boolean"}},
+        "required": ["name"],
+    }
 }
 
 
@@ -116,6 +132,7 @@ def document(routes: dict[str, Any], base_url: str) -> dict[str, Any]:
                             (403, "Owner or user token required"),
                             (404, "Not found or not a member"),
                             (409, "Conflict"),
+                            (413, "File or room storage limit"),
                             (429, "Rate limit"),
                         ]
                     },
@@ -125,7 +142,7 @@ def document(routes: dict[str, Any], base_url: str) -> dict[str, Any]:
                 props = {
                     k: {
                         "type": v,
-                        **({"items": {"type": "string"}} if v == "array" else {}),
+                        **({"items": _ITEMS.get(k, {"type": "string"})} if v == "array" else {}),
                     }
                     for k, v in FIELDS[name].items()
                 }
@@ -140,6 +157,22 @@ def document(routes: dict[str, Any], base_url: str) -> dict[str, Any]:
                             }
                         }
                     },
+                }
+            if name == "contacts_add" and method == "post":
+                # Exactly one of the three.
+                schema = op["requestBody"]["content"]["application/json"]["schema"]
+                schema["oneOf"] = [{"required": [k]} for k in FIELDS[name]]
+                op["requestBody"]["required"] = True
+            if name == "file_upload":
+                op["requestBody"] = {
+                    "required": True,
+                    "description": "The file itself, at most 20 MB.",
+                    "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}},
+                }
+            if name == "file_download":
+                op["responses"]["200"] = {
+                    "description": "The file, as an attachment.",
+                    "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}},
                 }
             operations[method] = op
         paths[path] = operations
