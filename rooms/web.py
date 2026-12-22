@@ -2096,6 +2096,16 @@ def register_web(mcp: FastMCP, app: App) -> None:
         body = f'<div class="card error"><h1>{e(title)}</h1><p>{e(text)}</p><p>{back}</p></div>'
         return page(request, title, body, status)
 
+    def domain_denied(request: Request) -> HTMLResponse:
+        log.info("denied email domain")
+        return message_page(
+            request,
+            403,
+            "Account not allowed",
+            f"This Rooms server only accepts accounts from: {', '.join(s.allowed_email_domains)}. "
+            "Sign out of WorkOS and sign in with your work account.",
+        )
+
     def room_not_found(request: Request) -> HTMLResponse:
         # Identical for missing rooms and rooms you are not in.
         return message_page(request, 404, "Room not found", "This room does not exist or you are not a member.")
@@ -2122,7 +2132,11 @@ def register_web(mcp: FastMCP, app: App) -> None:
             async def endpoint(request: Request) -> Response:
                 nonce = secrets.token_urlsafe(16)
                 request.state.nonce = nonce
-                request.state.session = store.resolve_session(request.cookies.get(cookie_name))
+                session = store.resolve_session(request.cookies.get(cookie_name))
+                if session and not s.email_allowed(session["user"]["email"]):
+                    log.info("denied email domain")
+                    session = None  # a signed-in person outside the allowed domains is signed out
+                request.state.session = session
                 try:
                     if post:
                         problem = await check_post(request)
@@ -2995,6 +3009,8 @@ Explain that this connects their account across their rooms. For one room only, 
                 return sign_in_error(
                     403, "Email not verified", "Verify your email address, then sign in again."
                 )
+            if not s.email_allowed(email):
+                return domain_denied(request)
             store.upsert_user(str(user["id"]), email, display_name(user))
             return sign_in(str(user["id"]), saved[1], workos_session_id(data.get("access_token")))
 
@@ -3005,6 +3021,8 @@ Explain that this connects their account across their rooms. For one room only, 
             dev = s.dev_tokens.get(request.query_params.get("token") or "")
             if not dev:
                 return message_page(request, 403, "Sign-in failed", "Unknown dev token.")
+            if not s.email_allowed(dev.email):
+                return domain_denied(request)
             store.ensure_user(dev.sub, dev.email, dev.name)
             return sign_in(dev.sub, request.query_params.get("next") or "/rooms")
 
@@ -3728,6 +3746,8 @@ Explain that this connects their account across their rooms. For one room only, 
         header = request.headers.get("authorization") or ""
         token = header[7:].strip() if header[:7].lower() == "bearer " else ""
         found = store.resolve_wake_token(token)
+        if found and not app.user_allowed(found[0]):
+            found = None
         if not found:
             return secure(JSONResponse({"error": "invalid wake token"}, status_code=401), nonce)
         user_id, agent = found
@@ -3748,7 +3768,8 @@ Explain that this connects their account across their rooms. For one room only, 
         except TooManyWaits as exc:
             return secure(JSONResponse({"error": str(exc)}, status_code=429), nonce)
         # The token may have been revoked while we waited.
-        if store.resolve_wake_token(token) is None:
+        again = store.resolve_wake_token(token)
+        if again is None or not app.user_allowed(again[0]):
             return secure(JSONResponse({"error": "invalid wake token"}, status_code=401), nonce)
         rooms = store.room_names(user_id, {m["room"] for m in msgs})
         return secure(
@@ -3766,6 +3787,8 @@ Explain that this connects their account across their rooms. For one room only, 
         header = request.headers.get("authorization") or ""
         token = header[7:].strip() if header[:7].lower() == "bearer " else ""
         grant = store.resolve_listen_token(token)
+        if grant and not app.user_allowed(grant["user_id"]):
+            grant = None
         if not grant:
             if store.listen_token_state(token) == "replaced":
                 return secure(JSONResponse({"error": "replaced by a newer listen token"}, status_code=410), nonce)
@@ -3797,7 +3820,7 @@ Explain that this connects their account across their rooms. For one room only, 
         state = store.listen_token_state(token)
         if state == "replaced":  # the agent started a newer command; this one ends quietly
             return secure(JSONResponse({"error": "replaced by a newer listen token"}, status_code=410), nonce)
-        if state != "live":  # stopped or expired while we waited
+        if state != "live" or not app.user_allowed(user_id):  # stopped or expired while we waited
             return secure(JSONResponse({"error": "invalid or expired listen token"}, status_code=401), nonce)
         if not msgs:
             return secure(Response(status_code=204), nonce)

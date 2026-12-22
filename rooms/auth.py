@@ -366,16 +366,38 @@ class IntegrationVerifier(TokenVerifier):
         )
 
 
+class DomainGuardVerifier(TokenVerifier):
+    """Reject any identity whose email is outside ALLOWED_EMAIL_DOMAINS (a plain 401)."""
+
+    def __init__(self, inner: TokenVerifier, settings: Settings):
+        super().__init__()
+        self.inner = inner
+        self.settings = settings
+
+    async def verify_token(self, token: str) -> AccessToken | None:
+        verified = await self.inner.verify_token(token)
+        if verified is None:
+            return None
+        email = (verified.claims or {}).get("email")
+        if not self.settings.email_allowed(email if isinstance(email, str) else ""):
+            log.info("denied email domain")
+            return None
+        return verified
+
+
 def user_verifier(
     settings: Settings,
     link_store: PokebotsLinkStore | None = None,
 ) -> TokenVerifier:
-    return IntegrationVerifier(
+    verifier: TokenVerifier = IntegrationVerifier(
         legacy_user_verifier(settings),
         settings.pokebots_integration_public_key,
         settings.authkit_domain,
         link_store=link_store,
     )
+    if settings.allowed_email_domains:
+        verifier = DomainGuardVerifier(verifier, settings)
+    return verifier
 
 
 def build_auth(
