@@ -174,7 +174,8 @@ a.btn:hover{background:var(--soft)}
 a.btn.quiet{border-color:transparent;color:var(--muted);padding:7px 8px}
 .status{display:flex;gap:8px 18px;align-items:center;flex-wrap:wrap;font-size:.85rem;color:var(--muted);
 padding:10px 0 12px;border-bottom:1.5px solid var(--ink)}
-.status form{display:inline}
+.status-copy{min-width:0;display:flex;flex-wrap:wrap;gap:4px 18px;overflow-wrap:anywhere}
+.status form{display:inline;flex:none}
 .status button.link{font-weight:600;color:var(--ink);text-decoration:underline;text-underline-offset:3px}
 .rules{margin:12px 0 2px;font-size:.85rem;color:var(--muted);white-space:pre-line;overflow-wrap:anywhere}
 .rules strong{color:#111;background:linear-gradient(transparent 50%,var(--yl) 50%,var(--yl) 92%,transparent 92%)}
@@ -294,7 +295,8 @@ a.btn{display:inline-flex;align-items:center}
 .room-head h1{font-size:1.3rem;line-height:1.2;width:100%;display:-webkit-box;-webkit-line-clamp:2;
 -webkit-box-orient:vertical;overflow:hidden}
 .room-head .r{width:100%;justify-content:space-between}
-.status{flex-wrap:nowrap;gap:12px;font-size:.8rem;padding:0;white-space:nowrap;overflow:hidden}
+.status{flex-wrap:nowrap;gap:12px;font-size:.8rem;padding:0}
+.status form{margin-left:auto}
 .status button.link,.status button.sm{min-height:44px;padding:0 4px;margin-left:auto}
 .rules{margin:6px 0 0;font-size:.8rem;white-space:normal;display:-webkit-box;-webkit-line-clamp:1;
 -webkit-box-orient:vertical;overflow:hidden;cursor:pointer}
@@ -1418,6 +1420,71 @@ document.documentElement.classList.add('js');
   var replying = document.getElementById('replying');
   var replyingTo = document.getElementById('replying-to');
   var text = form ? form.querySelector('textarea') : null;
+  var sendId = form.querySelector('[name="send_id"]');
+  var sendButton = form.querySelector('button[type="submit"]');
+  var draftKey = 'rooms:draft:' + JSON.stringify([form.getAttribute('data-user'), room]);
+  var pending = false;
+  var draft = null;
+  function readDraft() {
+    try { return JSON.parse(sessionStorage.getItem(draftKey)); }
+    catch (err) { return draft; }
+  }
+  function writeDraft(value) {
+    draft = value;
+    try {
+      if (value) sessionStorage.setItem(draftKey, JSON.stringify(value));
+      else sessionStorage.removeItem(draftKey);
+    } catch (err) { /* The composer still works if browser storage is disabled. */ }
+  }
+  function newSendId() {
+    return Array.from(crypto.getRandomValues(new Uint8Array(16)), function (byte) {
+      return byte.toString(16).padStart(2, '0');
+    }).join('');
+  }
+  function saveDraft(attempted) {
+    var changed = draft && (draft.body !== text.value || draft.thread !== thread.value);
+    if (changed) sendId.value = newSendId();
+    writeDraft({
+      body: text.value,
+      thread: thread.value,
+      sendId: sendId.value,
+      attempted: attempted === true || Boolean(draft && draft.attempted && !changed)
+    });
+  }
+  function showReply() {
+    replying.hidden = !thread.value;
+    var root = document.getElementById('m' + thread.value);
+    var author = root && root.querySelector('.author');
+    replyingTo.textContent = author ? author.textContent : 'thread #' + thread.value;
+  }
+  function restoreDraft() {
+    draft = readDraft();
+    text.value = draft ? draft.body : '';
+    thread.value = draft ? draft.thread : '';
+    sendId.value = draft ? draft.sendId : newSendId();
+    pending = false;
+    sendButton.disabled = false;
+    showReply();
+    fit();
+  }
+  var url = new URL(location.href);
+  var sent = url.searchParams.get('sent');
+  if (sent) {
+    var saved = readDraft();
+    if (saved && sent === saved.sendId && saved.attempted) writeDraft(null);
+    url.searchParams.delete('sent');
+    history.replaceState(history.state, '', url);
+  }
+  restoreDraft();
+  // Browsers can restore form values when navigating back, even without a cached page.
+  window.addEventListener('pageshow', function () { setTimeout(restoreDraft, 0); });
+  form.addEventListener('submit', function (ev) {
+    if (pending) { ev.preventDefault(); return; }
+    if (!text.value.trim()) { ev.preventDefault(); return; }
+    pending = true;
+    saveDraft(true);
+    sendButton.disabled = true;
+  });
   var lastDay = null;
   function el(tag, cls, value) {
     var n = document.createElement(tag);
@@ -1578,14 +1645,15 @@ document.documentElement.classList.add('js');
   function cancelReply() {
     if (!thread) return;
     thread.value = '';
-    replying.hidden = true;
+    showReply();
+    saveDraft();
   }
   list.addEventListener('click', function (ev) {
     var b = ev.target.closest('[data-reply]');
     if (!b || !thread) return;
     thread.value = b.getAttribute('data-reply');
-    replyingTo.textContent = b.closest('li.msg').querySelector('.author').textContent;
-    replying.hidden = false;
+    showReply();
+    saveDraft();
     text.focus();
   });
   var cancel = document.getElementById('reply-cancel');
@@ -1595,9 +1663,9 @@ document.documentElement.classList.add('js');
   }
   var rules = document.querySelector('.rules');
   if (rules) rules.addEventListener('click', function () { rules.classList.toggle('open'); });
+  function fit() { text.style.height = 'auto'; text.style.height = text.scrollHeight + 'px'; }
   if (text) {
-    function fit() { text.style.height = 'auto'; text.style.height = text.scrollHeight + 'px'; }
-    text.addEventListener('input', fit);
+    text.addEventListener('input', function () { saveDraft(); fit(); });
     text.addEventListener('keydown', function (ev) {
       if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
         ev.preventDefault();
@@ -1613,8 +1681,23 @@ document.documentElement.classList.add('js');
   if (!/^#m\\d+$/.test(location.hash) && !list.getAttribute('data-unread-from')) {
     window.scrollTo(0, document.documentElement.scrollHeight);
   }
+  var roomPath = '/r/' + encodeURIComponent(room);
+  var pauseStatus = document.getElementById('pause-status');
+  var pauseReason = document.getElementById('pause-reason');
+  var pauseForm = document.getElementById('pause-form');
+  var pauseButton = pauseForm.querySelector('button');
+  function updatePause(paused, reason) {
+    var label = paused ? 'Resume' : 'Pause agents';
+    pauseStatus.hidden = !paused;
+    if (pauseReason.textContent !== reason) pauseReason.textContent = reason;
+    if (pauseButton.textContent !== label) {
+      pauseForm.action = roomPath + (paused ? '/resume' : '/pause');
+      pauseButton.className = paused ? 'sm' : 'link';
+      pauseButton.textContent = label;
+    }
+  }
   function poll() {
-    fetch('/r/' + encodeURIComponent(room) + '/poll?after=' + last,
+    fetch(roomPath + '/poll?after=' + last,
           {credentials: 'same-origin', headers: {'Accept': 'application/json'}})
       .then(function (r) {
         if (r.status === 401 || r.status === 404) throw new Error('stop');
@@ -1623,6 +1706,7 @@ document.documentElement.classList.add('js');
       })
       .then(function (d) {
         var stick = nearBottom();
+        updatePause(d.paused, d.paused_reason || '');
         (d.messages || []).forEach(function (m) { add(m); if (m.id > last) last = m.id; });
         foldNotes();
         if (stick) window.scrollTo(0, document.documentElement.scrollHeight);
@@ -3175,17 +3259,17 @@ Explain that this connects their account across their rooms. For one room only, 
             f'<span><span class="dot{" on" if n_listening else ""}"></span>&nbsp; '
             f'{n_listening} agent{"" if n_listening == 1 else "s"} listening</span>'
         )
-        if room["paused"]:
-            state = (
-                f'<span><span class="badge warn">paused</span> {e(room["paused_reason"] or "")}</span>'
-                f'<form method="post" action="/r/{rid}/resume">{csrf}<button class="sm" type="submit">Resume</button></form>'
-            )
-        else:
-            state = (
-                f'<form method="post" action="/r/{rid}/pause">{csrf}'
-                '<button class="link" type="submit">Pause agents</button></form>'
-            )
-        parts.append(f'<div class="status">{live}{state}</div>')
+        paused = room["paused"]
+        action = "resume" if paused else "pause"
+        label = "Resume" if paused else "Pause agents"
+        parts.append(
+            f'<div class="status"><div class="status-copy">{live}'
+            '<div aria-live="polite">'
+            f'<span id="pause-status"{"" if paused else " hidden"}><span class="badge warn">paused</span>'
+            f' <span id="pause-reason">{e(room["paused_reason"] or "")}</span></span></div></div>'
+            f'<form id="pause-form" method="post" action="/r/{rid}/{action}">{csrf}'
+            f'<button class="{"sm" if paused else "link"}" type="submit">{label}</button></form></div>'
+        )
         if room["notice"]:
             parts.append(f'<p class="rules"><strong>Room rules</strong> {e(room["notice"])}</p>')
         if flash and not panel_open:
@@ -3224,9 +3308,10 @@ Explain that this connects their account across their rooms. For one room only, 
             f'data-last="{last}"'
             + (f' data-unread-from="{unread_from}" data-unread-count="{unread_count}"' if unread_from else '')
             + f'>{"".join(items)}</ol></div>'
-            f'<form method="post" action="/r/{rid}/send" class="composer-wrap" id="composer">{csrf}'
+            f'<form method="post" action="/r/{rid}/send" class="composer-wrap" id="composer" data-user="{e(uid)}">{csrf}'
+            f'<input type="hidden" name="send_id" value="{secrets.token_hex(16)}">'
             '<input type="hidden" name="thread" id="thread">'
-            '<div class="replying" id="replying" hidden>↳ Replying to <b id="replying-to"></b>'
+            '<div class="replying" id="replying" hidden>↳ Replying in the thread by <b id="replying-to"></b>'
             '<button type="button" class="link" id="reply-cancel" aria-label="Cancel reply">✕</button></div>'
             '<div class="composer"><textarea name="body" rows="1" maxlength="8000" required '
             'aria-label="Message" placeholder="Message the room. @name to mention."></textarea>'
@@ -3405,16 +3490,25 @@ Explain that this connects their account across their rooms. For one room only, 
             return JSONResponse({"error": str(exc)}, status_code=400)
         except TooManyWaits as exc:
             return JSONResponse({"error": str(exc)}, status_code=429)
-        return JSONResponse({"messages": msgs, "paused": bool(room["paused"])})
+        return JSONResponse({
+            "messages": msgs,
+            "paused": bool(room["paused"]),
+            "paused_reason": room["paused_reason"],
+        })
 
     @route("/r/{room_id}/send", ["POST"], post=True)
     async def room_send(request: Request) -> Response:
         f = form(request)
         room_id = request.path_params["room_id"]
         thread = as_int(f.get("thread")) if str(f.get("thread") or "").strip() else None
-        store.send(sess(request)["user"]["id"], room_id, str(f.get("body") or ""), thread=thread)
+        send_id = str(f.get("send_id") or "")
+        store.send(
+            sess(request)["user"]["id"], room_id, str(f.get("body") or ""), thread=thread,
+            key=send_id or None,
+        )
         app.notifier.bump(room_id)
-        return redirect(f"/r/{quote(room_id)}")
+        target = f"/r/{quote(room_id)}"
+        return redirect(f"{target}?{urlencode({'sent': send_id})}" if send_id else target)
 
     @route("/r/{room_id}/pause", ["POST"], post=True)
     async def room_pause(request: Request) -> Response:

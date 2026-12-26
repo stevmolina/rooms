@@ -1540,13 +1540,13 @@ class Store:
         reason = (reason or "").strip()[:200] or f"paused by {user['name'] if user else 'a member'}"
         with self.db.tx() as c:
             if owner_only:
-                self._owner_room(c, user_id, room_id, "pause the room")
+                room = self._owner_room(c, user_id, room_id, "pause the room")
             else:
-                self._room(c, user_id, room_id)
-            was = c.execute("SELECT paused FROM rooms WHERE id = ?", (room_id,)).fetchone()["paused"]
+                room = self._room(c, user_id, room_id)
+            if room["paused"]:
+                return
             c.execute("UPDATE rooms SET paused = 1, paused_reason = ? WHERE id = ?", (reason, room_id))
-            if not was:
-                self._event(c, room_id, "paused", user_id, "paused all bots", wake=True)
+            self._event(c, room_id, "paused", user_id, "paused all bots", wake=True)
 
     def resume(self, user_id: str, room_id: str, *, owner_only: bool = False) -> dict[str, Any]:
         """Unpause. Any member may on the web page; agents (MCP) need
