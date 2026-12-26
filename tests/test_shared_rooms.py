@@ -573,6 +573,9 @@ async def test_agent_tokens_cannot_use_the_new_routes(server: Live):
     token = await _signed_in_agent(server, "alice", "bob", room)
     headers = {"Authorization": f"Bearer {token}"}
     root = f"{server.url}/api/v1/rooms/{room}"
+    assert httpx.post(
+        root + "/messages", headers=headers, json={"body": "hi", "bot_id": "a"}
+    ).status_code == 403
     for method, path in [
         ("GET", "/invites"),
         ("POST", "/invites/link/1/revoke"),
@@ -787,3 +790,107 @@ def test_removal_ends_a_wake_token_wait_at_once(server: Live):
         assert r.status_code == 200
         assert r.json()["messages"] == []
         assert elapsed < 5.0
+
+
+async def test_shared_bot_identity(server: Live):
+    with api(server, "alice") as a, api(server, "bob") as b:
+        room = a.post("/rooms", json={"name": "Sample"}).json()["room"]["id"]
+        root = "/rooms/" + room
+        await add_member(server, room, "alice", "bob")
+        sync = root + "/bots"
+        send = root + "/messages?agent=Scout"
+        pair = [{"name": "Scout", "id": i, "look": i} for i in ("one", "two")]
+        assert a.post(sync, json={"bots": pair}).status_code == 200
+        assert a.post(sync, json={"bots": pair * 2}).status_code == 400
+        assert a.post(sync, json={"bots": [{"name": "Scout"}]}).status_code == 400
+        assert a.post(sync, json={"bots": [{"name": "Scout", "id": "bad id"}]}).status_code == 400
+        assert [
+            x["id"]
+            for x in next(m for m in b.get(root).json()["members"] if m["id"] == server.sub("alice"))[
+                "bots"
+            ]
+        ] == ["one", "two"]
+        msg = {"body": "hello", "bot_id": "one", "key": "k"}
+        assert b.post(send, json=msg).status_code == 400
+        assert a.post(root + "/messages", json=msg).status_code == 400
+        assert a.post(send + "X", json=msg).status_code == 400
+        assert b.post(sync, json={"bots": pair[:1]}).status_code == 200
+        assert b.post(send, json=msg).json()["message"]["author_id"] == server.sub("bob")
+        first = a.post(send, json=msg).json()["message"]
+        assert first["bot_id"] == "one"
+        assert a.post(send, json={**msg, "bot_id": "two"}).json()["message"]["bot_id"] == "two"
+        assert "bot_id" not in a.post(send, json={"body": "old"}).json()["message"]
+        renamed = {"name": "New", "id": "one"}
+        assert a.post(sync, json={"bots": [renamed]}).json()["bots"][0]["look"] == "one"
+        assert a.post(sync, json={"bots": [{"name": "New"}]}).json()["changed"] is False
+        assert a.post(root + "/messages?agent=New", json=msg).json()["message"]["id"] == first["id"]
+        assert "look" not in a.post(sync, json={"bots": [{**renamed, "look": None}]}).json()["bots"][0]
+        assert a.post(sync, json={"bots": []}).status_code == 200
+        assert a.post(root + "/messages?agent=New", json={**msg, "key": "fresh"}).status_code == 400
+        history = b.get(root + "/messages?since=0").json()["messages"]
+        assert next(m for m in history if m["id"] == first["id"])["bot_id"] == "one"
+
+
+async def test_shared_member_avatar(server: Live):
+    import base64
+    import io
+    from PIL import Image, PngImagePlugin
+
+    def picture(size):
+        buf = io.BytesIO()
+        meta = PngImagePlugin.PngInfo()
+        meta.add_text("Comment", "private metadata")
+        Image.new("RGB", (size, 1), "blue").save(buf, "PNG", pnginfo=meta)
+        return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+
+    with api(server, "alice") as a, api(server, "bob") as b:
+        root, other = [
+            "/rooms/" + a.post("/rooms", json={"name": n}).json()["room"]["id"] for n in ("Here", "Else")
+        ]
+        assert a.post(root + "/bots", json={"bots": [], "avatar": picture(1)}).json()["changed"]
+        assert b.get(root).status_code == 404
+        assert b.post(root + "/bots", json={"bots": [], "avatar": picture(1)}).status_code == 404
+        await add_member(server, root.split("/")[-1], "alice", "bob")
+        assert not a.post(root + "/bots", json={"bots": []}).json()["changed"]
+        for bad in [
+            "https://example.org/a.png",
+            "data:image/png;base64,QQ==",
+            picture(257),
+            42,
+            "x" * 33000,
+        ]:
+            assert a.post(root + "/bots", json={"bots": [], "avatar": bad}).status_code == 400
+        avatars = [m["avatar"] for m in b.get(root).json()["members"] if "avatar" in m]
+        assert len(avatars) == 1 and b"private metadata" not in base64.b64decode(
+            avatars[0].split(",")[1]
+        )
+        assert "avatar" not in a.get(other).json()["members"][0]
+        assert a.post(root + "/bots", json={"bots": [], "avatar": None}).json()["changed"]
+        assert all("avatar" not in m for m in b.get(root).json()["members"])
+        assert (
+            b.post(
+                root + "/bots", json={"bots": [{"name": "Bot", "id": "b"}], "avatar": picture(1)}
+            ).status_code
+            == 200
+        )
+        assert a.post(root + "/members/" + server.sub("bob") + "/remove").status_code == 200
+        assert b.get(root).status_code == 404
+        assert (
+            b.post(root + "/messages?agent=Bot", json={"body": "late", "bot_id": "b"}).status_code == 404
+        )
+        assert not server.sql("SELECT 1 FROM members WHERE avatar IS NOT NULL")
+        assert not server.sql("SELECT 1 FROM room_bots WHERE bot_id IS NOT NULL")
+
+
+def test_upgrade_old_roster(server: Live):
+    with api(server, "alice") as a:
+        room = a.post("/rooms", json={"name": "Sample"}).json()["room"]["id"]
+        url = "/rooms/" + room + "/bots"
+        old = {"name": "Scout", "look": "orange"}
+        assert a.post(url, json={"bots": [old]}).status_code == 200
+        new = {"name": "Scout", "id": "a"}
+        assert a.post(url, json={"bots": [new]}).json()["bots"][0]["look"] == "orange"
+        assert a.post(url, json={"bots": [{"name": "Scout", "open": True}]}).json()["bots"] == [
+            {**new, "look": "orange", "open": True}
+        ]
+        assert "look" not in a.post(url, json={"bots": [{**new, "id": "replacement"}]}).json()["bots"][0]

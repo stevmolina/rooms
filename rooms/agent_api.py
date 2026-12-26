@@ -570,6 +570,8 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
         g = grant(request)
         room_id = scoped_room(request)
         data = await body(request)
+        if data.get("bot_id") is not None:
+            user_only(request)
         mentions = data.get("mentions")
         if mentions is not None and not (
             isinstance(mentions, list) and all(isinstance(m, str) for m in mentions)
@@ -588,6 +590,7 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
             checkin=as_flag(data.get("checkin")),
             key=data.get("key"),
             file_ids=data.get("files"),
+            bot_id=data.get("bot_id"),
         )
         app.notifier.bump(room_id)
         if g.get("person") and status is None:
@@ -1023,7 +1026,9 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
     async def room_bots(request: Request) -> Response:
         user_id, room_id = member_call(request)
         data = await body(request)
-        bots, changed = store.set_bots(user_id, room_id, data.get("bots"))
+        bots, changed = store.set_bots(
+            user_id, room_id, data.get("bots"), avatar=data.get("avatar", ...)
+        )
         if changed:
             app.notifier.bump(room_id)
         return JSONResponse({"bots": bots, "changed": changed})

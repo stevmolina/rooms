@@ -17,7 +17,7 @@ _SYSTEM_NOTE = 1
 _SYSTEM_NOTICE = 2
 
 _SELECT = """
-SELECT m.id, m.room_id, m.thread_id, m.author_user_id, m.author_agent_id,
+SELECT m.id, m.bot_id, m.room_id, m.thread_id, m.author_user_id, m.author_agent_id,
        m.body, m.mentions, m.system, m.checkin, m.created_at, m.event,
        u.name AS user_name, a.name AS agent_name,
        (SELECT json_group_array(json_object('id', f.id, 'name', f.name, 'mime', f.mime,
@@ -40,6 +40,7 @@ def _row(r: sqlite3.Row) -> dict[str, Any]:
         "room_id": r["room_id"],
         "thread_id": r["thread_id"],
         "author_user_id": r["author_user_id"],
+        "bot_id": r["bot_id"],
         "author_agent_id": r["author_agent_id"],
         "body": r["body"],
         "mentions": mentions,
@@ -69,12 +70,13 @@ def insert(
     targets: Iterable[int] = (),
     event: dict[str, Any] | None = None,
     client_key: str | None = None,
+    bot_id: str | None = None,
 ) -> int:
     """`targets` are agent ids a quiet system note should still wake (see message_targets)."""
     cur = conn.execute(
         "INSERT INTO messages (room_id, thread_id, author_user_id, author_agent_id, body,"
-        " mentions, system, checkin, created_at, event, client_key)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        " mentions, system, checkin, created_at, event, client_key, bot_id, bot_key)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             room_id,
             thread_id,
@@ -86,7 +88,9 @@ def insert(
             1 if checkin else 0,
             created_at,
             json.dumps(event) if event else None,
-            client_key,
+            client_key if bot_id is None else None,
+            bot_id,
+            client_key if bot_id else None,
         ),
     )
     message_id = int(cur.lastrowid)
@@ -98,9 +102,16 @@ def insert(
 
 
 def by_key(
-    conn: sqlite3.Connection, room_id: str, user_id: str, agent_id: int | None, client_key: str
+    conn: sqlite3.Connection, room_id: str, user_id: str, agent_id: int | None, client_key: str,
+    bot_id: str | None = None,
 ) -> dict[str, Any] | None:
     """The message this author already sent in this room with this once-only key."""
+    if bot_id:
+        row = conn.execute(
+            _SELECT + " WHERE m.room_id = ? AND m.author_user_id = ? AND m.bot_id = ? AND m.bot_key = ?",
+            (room_id, user_id, bot_id, client_key),
+        ).fetchone()
+        return _row(row) if row else None
     r = conn.execute(
         _SELECT + " WHERE m.room_id = ? AND m.author_user_id = ? AND IFNULL(m.author_agent_id, 0) = ?"
         " AND m.client_key = ?",

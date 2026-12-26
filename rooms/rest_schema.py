@@ -10,6 +10,7 @@ FIELDS = {
     "room_join": {"invite": "string"},
     "room_invite": {"uses": "integer", "expires_hours": "number"},
     "send": {
+        "bot_id": "string",
         "body": "string",
         "thread": "integer",
         "mentions": "array",
@@ -37,7 +38,7 @@ FIELDS = {
     "mark_read": {"cursor": "integer"},
     "contacts_add": {"email": "string", "handle": "string", "code": "string"},
     "handle_set": {"handle": "string"},
-    "room_bots": {"bots": "array"},
+    "room_bots": {"bots": "array", "avatar": "string"},
     "room_invite_user": {"user_id": "string"},
     "agent_opt_in_set": {"agent": "string", "allow_contacts": "boolean"},
     "project_room": {"key": "string", "since": "integer", "limit": "integer"},
@@ -70,7 +71,11 @@ QUERIES = {
 _ITEMS = {
     "bots": {
         "type": "object",
-        "properties": {"name": {"type": "string"}, "open": {"type": "boolean"}},
+        "properties": {
+            "name": {"type": "string"}, "open": {"type": "boolean"},
+            "id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$"},
+            "look": {"type": ["string", "null"]},
+        },
         "required": ["name"],
     }
 }
@@ -141,7 +146,7 @@ def document(routes: dict[str, Any], base_url: str) -> dict[str, Any]:
             if method in ("post", "put") and name in FIELDS:
                 props = {
                     k: {
-                        "type": v,
+                        "type": [v, "null"] if k == "avatar" else v,
                         **({"items": _ITEMS.get(k, {"type": "string"})} if v == "array" else {}),
                     }
                     for k, v in FIELDS[name].items()
