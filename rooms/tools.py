@@ -697,7 +697,7 @@ def register_tools(mcp: FastMCP, app: App) -> None:
             hint = carry_on(user["id"], agent_id, summary, NEXT_NEW if msgs else NEXT_LISTEN)
             out: dict[str, Any] = {"room": summary, "messages": msgs, "next": hint}
             if first:
-                memory, since_edit = app.memory.snapshot(user["id"], room)
+                memory, since_edit, _ = app.memory.snapshot(user["id"], room)
                 if memory:
                     out = {"memory": memory, "messages_since": since_edit, **out}
                     out["next"] = f"{memory_hint(memory, since_edit, summary['paused'])} {hint}"
@@ -715,7 +715,7 @@ def register_tools(mcp: FastMCP, app: App) -> None:
     async def memory_get(room: RoomArg, agent: AgentArg) -> dict[str, Any]:
         with _errors():
             user = caller()
-            memory, since_edit = app.memory.snapshot(user["id"], room, agent)
+            memory, since_edit, _ = app.memory.snapshot(user["id"], room, agent)
             summary = store.room_summary(store.room(user["id"], room))
             hint = carry_on(user["id"], store.agent(user["id"], agent)["id"], summary)
             return {
