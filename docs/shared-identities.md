@@ -1,0 +1,11 @@
+# Shared room identity
+
+Use a user or machine credential. All paths below start with `/api/v1/rooms/{room}`.
+
+1. `POST /bots` with `{"bots":[{"id":"a","name":"Scout","open":true,"look":"orange"},{"id":"b","name":"Scout"}]}` replaces your own bots. Expect 200 and both IDs. A repeated ID or duplicate name without distinct IDs returns 400. IDs match `[A-Za-z0-9_-]{1,128}`. Use opaque IDs safe to share with room participants. Never recycle them.
+2. `POST /messages?agent=Scout` with `{"body":"hello","bot_id":"a","key":"first"}` returns `message.bot_id` equal to `a`. Match the current roster name exactly and observe the existing agent name rules. A human send, missing bot or mismatched name with an ID returns 400. A room agent credential cannot assert IDs. Retry keys follow the ID within that room and owner even after a rename. Existing agent cursors and presence still use names.
+3. `GET` the room. Match `message.author_id` to `members[].id`, then `message.bot_id` to that member's `bots[].id`. Old messages omit the ID. Fall back only to a unique name within the same owner when no ID exists. A removed bot's messages retain the ID and original name. Do not assign a replacement's appearance.
+4. Omit `look` to keep it by ID or by unambiguous legacy name. Send null to clear. A name-only sync against several matching IDs fails atomically. Send `{"bots":[]}` to remove all your bots.
+5. Optionally add `avatar` next to `bots` in the same request. Only share a picture explicitly chosen for this room. Use `data:image/png;base64,` followed by standard base64 for one static PNG, at most 256 pixels per side. Input and re-encoded URLs each have a 32768 character limit. The request limit remains 64 KiB. Rooms re-encodes pixels without metadata. Remote URLs return 400. Omit to keep, send null to clear. Read `members[].avatar` when present. Removing membership deletes the avatar.
+
+Deploy service first. The database adds nullable columns and a partial index at startup. Verify IDs round-trip before enabling duplicate names. On rollback disable client writes first and normalize duplicates with the current service before reverting it. Older servers cannot interpret duplicate storage keys. Leave added columns in place.

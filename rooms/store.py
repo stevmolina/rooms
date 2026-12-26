@@ -4,7 +4,9 @@ checks membership. A non-member and a missing room get the same NotFound.
 
 from __future__ import annotations
 
+import base64
 import hashlib
+import io
 import json
 import re
 import secrets
@@ -19,6 +21,8 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+from PIL import Image
 
 from . import files, messages
 from .db import Database
@@ -164,6 +168,38 @@ DEVICE_NOT_FOUND = "this code expired or does not exist; ask your agent to start
 DEVICE_USED = "this code was already used"
 
 
+def checked_bot_id(value: Any) -> str:
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value):
+        raise Invalid("invalid bot id")
+    return value
+
+
+def clean_avatar(value: Any) -> str | None:
+    if value is None:
+        return None
+    prefix = "data:image/png;base64,"
+    if not isinstance(value, str) or len(value) > 32768 or not value.startswith(prefix):
+        raise Invalid("expected a small PNG data URL")
+    try:
+        raw = base64.b64decode(value[len(prefix) :], validate=True)
+        if max(int.from_bytes(raw[i : i + 4], "big") for i in (16, 20)) > 256:
+            raise Invalid("avatar dimensions exceed 256 pixels")
+        with Image.open(io.BytesIO(raw), formats=["PNG"]) as image:
+            if max(image.size) > 256 or image.is_animated:
+                raise Invalid("expected one small PNG image")
+            # Rebuild from pixels so EXIF, text, profiles and trailing data never travel.
+            pixels = image.convert("RGBA")
+            pixels.info.clear()
+            buf = io.BytesIO()
+            pixels.save(buf, format="PNG")
+    except (OSError, ValueError, SyntaxError, EOFError, Image.DecompressionBombError) as exc:
+        raise Invalid("invalid PNG avatar") from exc
+    result = prefix + base64.b64encode(buf.getvalue()).decode("ascii")
+    if len(result) > 32768:
+        raise Invalid("encoded avatar too large")
+    return result
+
+
 def invite_error_text(exc: InvalidInvite) -> str:
     reason = "This invite link is not valid." if str(exc) == INVITE_NOT_VALID else str(exc)
     return f"{reason} Ask the person who invited you for a new link."
@@ -255,6 +291,7 @@ def public_message(m: dict[str, Any]) -> dict[str, Any]:
         "at": iso(m["created_at"]),
         "author_id": m["author_user_id"],
         "agent": m["agent_name"],
+        **({"bot_id": m["bot_id"]} if m.get("bot_id") else {}),
         "event": m["event"],
         "files": m["files"],
     }
@@ -1358,7 +1395,7 @@ class Store:
         with self.db.read() as c:
             self._room(c, user_id, room_id)
             rows = c.execute(
-                "SELECT u.id, u.name, u.email, m.role, m.joined_at, m.last_wait_at,"
+                "SELECT u.id, u.name, u.email, m.role, m.joined_at, m.avatar, m.last_wait_at,"
                 " (SELECT MAX(ra.last_listen_at) FROM room_agents ra JOIN agents a ON a.id = ra.agent_id"
                 "   WHERE ra.room_id = m.room_id AND a.user_id = m.user_id) AS agent_listen_at"
                 " FROM members m JOIN users u ON u.id = m.user_id"
@@ -1367,10 +1404,12 @@ class Store:
             ).fetchall()
             bots: dict[str, list[dict[str, Any]]] = defaultdict(list)
             for b in c.execute(
-                "SELECT user_id, name, open, look FROM room_bots WHERE room_id = ? ORDER BY position",
+                "SELECT user_id, COALESCE(display_name,name) AS name, bot_id, open, look FROM room_bots WHERE room_id = ? ORDER BY position",
                 (room_id,),
             ):
                 bot: dict[str, Any] = {"name": b["name"], "open": bool(b["open"])}
+                if b["bot_id"]:
+                    bot["id"] = b["bot_id"]
                 if b["look"]:
                     bot["look"] = b["look"]
                 bots[b["user_id"]].append(bot)
@@ -1388,6 +1427,7 @@ class Store:
                         "joined_at": iso(r["joined_at"]),
                         "online": bool(seen) and now - seen <= PRESENCE_SECONDS,
                         "bots": bots.get(r["id"], []),
+                        **({"avatar": r["avatar"]} if r["avatar"] else {}),
                     }
                 )
             return out
@@ -1642,14 +1682,17 @@ class Store:
             c.execute("UPDATE invites SET revoked = 1 WHERE room_id = ?", (room_id,))
             self._event(c, room_id, "removed", member_id, "was removed")
 
-    def set_bots(self, user_id: str, room_id: str, bots: Any) -> tuple[list[dict[str, Any]], bool]:
+    def set_bots(
+        self, user_id: str, room_id: str, bots: Any, *, avatar: Any = ...
+    ) -> tuple[list[dict[str, Any]], bool]:
         """Replace the caller's own bot list. Returns (list, whether it changed)."""
         if not isinstance(bots, list):
             raise Invalid("bots must be a list")
         if len(bots) > MAX_BOTS:
             raise Invalid(f"at most {MAX_BOTS} bots")
         cleaned: list[dict[str, Any]] = []
-        seen: set[str] = set()
+        names: dict[str, list[Any]] = defaultdict(list)
+        ids: set[str] = set()
         for bot in bots:
             name = bot.get("name") if isinstance(bot, dict) else None
             if not isinstance(name, str) or not name.strip() or len(name.strip()) > NAME_MAX:
@@ -1658,36 +1701,82 @@ class Store:
             if not isinstance(is_open, bool):
                 raise Invalid("open must be a boolean")
             name = clean_display_name(name)
-            if name.lower() in seen:
-                raise Invalid("bot names must differ")
-            seen.add(name.lower())
             entry: dict[str, Any] = {"name": name, "open": is_open}
+            if "id" in bot:
+                ident = checked_bot_id(bot["id"])
+                if ident in ids:
+                    raise Invalid("duplicate bot id")
+                ids.add(ident)
+                entry["id"] = ident
+            names[name.lower()].append(entry.get("id"))
+            if len(names[name.lower()]) > 1 and None in names[name.lower()]:
+                raise Invalid("duplicate names need distinct ids")
             look = bot.get("look")
             if look is not None:
                 if not isinstance(look, str) or not BOT_LOOK.fullmatch(look):
                     raise Invalid("look must be 1-120 printable ASCII characters without spaces")
                 entry["look"] = look
             cleaned.append(entry)
+        if avatar is not ...:
+            avatar = clean_avatar(avatar)
         with self.db.tx() as c:
             self._room(c, user_id, room_id)
-            before = {
-                (r["name"], bool(r["open"]), r["look"])
-                for r in c.execute(
-                    "SELECT name, open, look FROM room_bots WHERE room_id = ? AND user_id = ?",
-                    (room_id, user_id),
+            scope = (room_id, user_id)
+            previous = c.execute(
+                "SELECT COALESCE(display_name,name) AS name, bot_id, open, look"
+                " FROM room_bots WHERE room_id = ? AND user_id = ?",
+                scope,
+            ).fetchall()
+            by_id = {r["bot_id"]: r for r in previous if r["bot_id"]}
+            by_name = defaultdict(list)
+            for row in previous:
+                by_name[row["name"].lower()].append(row)
+            for entry, raw in zip(cleaned, bots):
+                key = entry["name"].lower()
+                matches = by_name[key]
+                old = by_id.get(entry.get("id"))
+                if "id" not in entry and len(matches) > 1:
+                    raise Invalid("ambiguous name, sync with bot ids")
+                if len(matches) == len(names[key]) == 1:
+                    match = matches[0]
+                    if "id" not in entry and match["bot_id"] not in ids:
+                        old = match
+                        if old["bot_id"]:
+                            entry["id"] = old["bot_id"]
+                    elif old is None and not match["bot_id"]:
+                        old = match
+                if old and "look" not in raw and old["look"]:
+                    entry["look"] = old["look"]
+            before = {(r["bot_id"], r["name"], bool(r["open"]), r["look"]) for r in previous}
+            changed = before != {(b.get("id"), b["name"], b["open"], b.get("look")) for b in cleaned}
+            if avatar is not ...:
+                changed |= bool(
+                    c.execute(
+                        "UPDATE members SET avatar = ? WHERE room_id = ? AND user_id = ? AND avatar IS NOT ?",
+                        (avatar, *scope, avatar),
+                    ).rowcount
                 )
-            }
-            changed = before != {(b["name"], b["open"], b.get("look")) for b in cleaned}
             if changed:
                 self._rate(user_id, "bots")
-                c.execute("DELETE FROM room_bots WHERE room_id = ? AND user_id = ?", (room_id, user_id))
-                c.executemany(
-                    "INSERT INTO room_bots (room_id, user_id, name, open, look, position) VALUES (?, ?, ?, ?, ?, ?)",
-                    [
-                        (room_id, user_id, b["name"], int(b["open"]), b.get("look"), i)
-                        for i, b in enumerate(cleaned)
-                    ],
-                )
+                c.execute("DELETE FROM room_bots WHERE room_id = ? AND user_id = ?", scope)
+                # Preserve the old primary key. Only duplicates need an internal key;
+                # clean_display_name excludes @, so it cannot collide with a real name.
+                for i, bot in enumerate(cleaned):
+                    name = bot["name"]
+                    duplicate = len(names[name.lower()]) > 1
+                    c.execute(
+                        "INSERT INTO room_bots (room_id,user_id,name,open,look,position,bot_id,display_name)"
+                        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                        (
+                            *scope,
+                            "@" + bot["id"] if duplicate else name,
+                            int(bot["open"]),
+                            bot.get("look"),
+                            i,
+                            bot.get("id"),
+                            name if duplicate else None,
+                        ),
+                    )
                 self._event(c, room_id, "bots", user_id, "changed their bots", wake=True)
         return cleaned, changed
 
@@ -1957,6 +2046,7 @@ class Store:
         checkin: bool = False,
         key: str | None = None,
         file_ids: list[str] | None = None,
+        bot_id: str | None = None,
     ) -> dict[str, Any]:
         """Post a message. agent_name=None posts as the person (web page only).
 
@@ -1982,8 +2072,15 @@ class Store:
         with self.db.tx() as c:
             room = self._room(c, user_id, room_id)
             agent = self._agent(c, user_id, agent_name, True) if agent_name is not None else None
+            if bot_id is not None:
+                checked_bot_id(bot_id)
+                if not agent or not c.execute(
+                    "SELECT 1 FROM room_bots WHERE room_id=? AND user_id=? AND bot_id=?"
+                    " AND COALESCE(display_name,name)=?", (room_id, user_id, bot_id, agent["name"]),
+                ).fetchone():
+                    raise Invalid("bot id must match your current room bot and agent name")
             if key is not None:
-                first_try = messages.by_key(c, room_id, user_id, agent["id"] if agent else None, key)
+                first_try = messages.by_key(c, room_id, user_id, agent["id"] if agent else None, key, bot_id)
                 if first_try:
                     return public_message(first_try)
             self._rate(user_id, "send")
@@ -2011,6 +2108,7 @@ class Store:
                 created_at=self.now(),
                 checkin=checkin,
                 client_key=key,
+                bot_id=bot_id,
             )
             if not files.attach(c, room_id, user_id, msg_id, file_ids):
                 raise NotFound("file not found")
