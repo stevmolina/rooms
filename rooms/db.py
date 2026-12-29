@@ -532,6 +532,11 @@ MIGRATIONS: list[tuple[str, str, str]] = [
     ("messages", "client_key", "TEXT"),
     # A database made by an earlier commit of shared rooms has room_bots without it.
     ("room_bots", "look", "TEXT"),
+    ("room_bots", "bot_id", "TEXT"),
+    ("room_bots", "display_name", "TEXT"),
+    ("members", "avatar", "TEXT"),
+    ("messages", "bot_id", "TEXT"),
+    ("messages", "bot_key", "TEXT"),
 ]
 
 
@@ -582,6 +587,11 @@ class Database:
                 "CREATE UNIQUE INDEX IF NOT EXISTS messages_key ON messages"
                 "(room_id, author_user_id, IFNULL(author_agent_id, 0), client_key)"
                 " WHERE client_key IS NOT NULL"
+            )
+
+            self.conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS messages_bot_key ON messages"
+                "(room_id, author_user_id, bot_id, bot_key) WHERE bot_key IS NOT NULL"
             )
 
     @contextmanager
