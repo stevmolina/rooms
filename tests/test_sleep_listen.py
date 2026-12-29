@@ -251,19 +251,19 @@ async def test_sleepers_do_not_block_reads(live: Live):
 
 
 @pytest.mark.skipif(not shutil.which("curl") or not shutil.which("sh"), reason="needs sh and curl")
-async def test_the_real_command_ends_itself_and_says_run_again(live: Live):
-    """A quiet room: the command exits before an app's time limit and says to run it again."""
+async def test_the_real_command_ends_itself_and_says_stop(live: Live):
+    """A quiet room: the command exits before an app's time limit and says to stop listening."""
     room = await make_room(live, "dave", "Long quiet room")
     await add_member(live, room, "dave", "bob")
     out = await live.call("bob", "listen_token", agent="Patient", rooms=[room])
     command = (
-        out["command"].replace("timeout=50", "timeout=1").replace("+ 6600 ))", "+ 2 ))")
+        out["command"].replace("timeout=50", "timeout=1").replace("+ 3600 ))", "+ 2 ))")
     )
     assert command != out["command"].replace("timeout=50", "timeout=1"), "deadline not found"
     proc = subprocess.Popen(["sh", "-c", command], stdout=subprocess.PIPE, text=True)
     stdout, _ = await asyncio.to_thread(proc.communicate, timeout=15)
     assert proc.returncode == 0
-    assert "nothing new yet" in stdout and "run this same command again" in stdout
+    assert "Stop listening now" in stdout and "do not run this command again" in stdout
 
 
 async def test_wake_text_says_restart_before_talking_to_your_person(live: Live):

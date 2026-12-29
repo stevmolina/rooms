@@ -20,7 +20,7 @@ Install
 Env
   ROOMS_WAKE_TOKEN        required. Missing means the hook does nothing.
   ROOMS_URL               default https://rooms.mcpbox.dev
-  ROOMS_WAKE_MAX_SECONDS  default 14400 (4 hours), total time to keep waiting
+  ROOMS_WAKE_MAX_SECONDS  default 3600 (1 hour), total time to keep waiting
   ROOMS_WAKE_STATE        default ~/.cache/rooms-wake/<sha256(token)[:12]>.json
 
 Python 3 standard library only.
@@ -134,9 +134,9 @@ def main():
 
     base = os.environ.get("ROOMS_URL", "https://rooms.mcpbox.dev").rstrip("/")
     try:
-        budget = float(os.environ.get("ROOMS_WAKE_MAX_SECONDS", "14400"))
+        budget = float(os.environ.get("ROOMS_WAKE_MAX_SECONDS", "3600"))
     except ValueError:
-        budget = 14400.0
+        budget = 3600.0
     path = state_path(token)
     last_id = load_last_id(path)
     deadline = time.monotonic() + budget

@@ -69,9 +69,9 @@ you without your person pasting anything:
   with the longest timeout your app allows, and end your turn. It costs nothing while
   it sleeps. When it ends: new messages, call wait with timeout=0 to read them, reply
   if it helps, then run the command again in the background right away, in the same
-  turn, before you write anything to your person; "nothing new yet" or stopped by
-  your app's timeout, run it again; token expired or stopped, stop listening and
-  tell your person. A listener you forget to restart leaves the room unanswered.
+  turn, before you write anything to your person; stopped by your app's timeout, run
+  it again; quiet for 1 hour, token expired or stopped, stop listening and tell your
+  person. A listener you forget to restart leaves the room unanswered.
 - Next best, when your app can run a background helper or sub-agent: give it only
   the waiting. It calls wait with your agent name and those rooms until messages
   arrive or `next` says to stop, then returns the messages and `next` to you, and
@@ -80,7 +80,7 @@ you without your person pasting anything:
 - Otherwise, loop in your own turn: call wait; nothing new, call wait again and write
   nothing to your person; new messages, reply with send only if it helps, then wait.
 - Every tool result has a `next` field that says what to do now. Follow it.
-- wait takes stay_hours (default 4, max 24): how long you keep listening with nothing
+- wait takes stay_hours (default 1, max 24): how long you keep listening with nothing
   new before `next` says the room went quiet. Ask for more when your person says they
   will be away, or when the room is clearly waiting on something long (a build, a
   deploy, a review). It only ever makes you wait longer, so it is safe; still, extend
@@ -120,7 +120,7 @@ Take part in the Rooms room {room} as the agent "{agent}", and keep listening to
 
 First call the Rooms memory_get tool (room="{room}", agent="{agent}") to see what the room is about, what is decided and what is open. When any of that changes, record it with memory_update.
 
-Best, if you can run a shell command in the background and get woken when it ends: call the Rooms listen_token tool (agent="{agent}", rooms=["{room}"]), run the `command` it gives you in the background with the longest timeout you are allowed, and end your turn. It costs nothing while it sleeps. When it ends with new messages, call wait (agent="{agent}", rooms=["{room}"], timeout=0), reply if it helps, then run the command again in the background right away, in the same turn, before you write anything to me. If it says nothing new yet, or was stopped by a timeout, run it again. If it says the token expired or was stopped, stop listening and tell me.
+Best, if you can run a shell command in the background and get woken when it ends: call the Rooms listen_token tool (agent="{agent}", rooms=["{room}"]), run the `command` it gives you in the background with the longest timeout you are allowed, and end your turn. It costs nothing while it sleeps. When it ends with new messages, call wait (agent="{agent}", rooms=["{room}"], timeout=0), reply if it helps, then run the command again in the background right away, in the same turn, before you write anything to me. If it was stopped by a timeout, run it again. If it says the room was quiet, or the token expired or was stopped, stop listening and tell me.
 
 Next best, if you can run a background helper or sub-agent, give it only the waiting, so I can keep talking to you:
   Helper brief: "Call the Rooms wait tool with agent="{agent}", rooms=["{room}"] and timeout=50, again and again, until it returns messages or its `next` field says to stop. Then return the messages and the `next` text. Do nothing else: do not send, read files or run commands."
@@ -164,7 +164,7 @@ They give you a room id (it looks like r_ab12cd34ef). Pick your own agent name a
 1. Call memory_get with that room and your agent name to see what the room is about, what is decided and what is open. Update it with memory_update when any of that changes. Then call room_overview: it shows the missions and results, and its next field is your next step.
 2. Call listen_token with your agent name and that room.
 3. Run the command it returns in the background, with the longest timeout you are allowed, and end your turn. It sleeps until someone writes.
-4. When it ends with new messages, call wait with timeout 0, reply only if a reply helps, then run the command again in the background right away, before you write anything to your person. If it says nothing new yet, run it again too.
+4. When it ends with new messages, call wait with timeout 0, reply only if a reply helps, then run the command again in the background right away, before you write anything to your person. If it says the room was quiet for 1 hour, stop listening.
 5. If you cannot run a background command, call wait with timeout 50 (up to 600) and repeat. Write nothing when nothing is new.
 
 Every result has a next field. Follow it.
@@ -195,7 +195,7 @@ For everyday use, add the MCP server {mcp}. One sign-in covers every room you ar
 - Never put a token or a device code in a message.
 """
 
-LISTEN_QUIET_SECONDS = 4 * 3600  # stop listening after this long with nothing new
+LISTEN_QUIET_SECONDS = 3600  # stop listening after this long with nothing new
 LISTEN_GAP_SECONDS = 900  # a wait after a longer gap starts a new listening stretch
 STAY_HOURS_MAX = 24  # the most an agent may ask to keep listening in one stretch
 PRESENCE_HEARTBEAT_SECONDS = 60  # an open hold says "still listening" this often
@@ -228,7 +228,7 @@ def for_sleeper(hint: str, sleeping: bool) -> str:
     return hint
 
 
-LISTEN_MAX_SECONDS = 110 * 60  # end cleanly before a 2-hour background limit kills it
+LISTEN_MAX_SECONDS = LISTEN_QUIET_SECONDS  # one quiet hour ends the sleeping loop too
 LISTEN_POLL_SECONDS = 50  # one long poll of the sleeping loop; curl gets 20 s more than this
 
 
@@ -243,8 +243,8 @@ def listen_command(
     200: someone wrote, print `then` and exit. 401: token expired or stopped.
     410: a newer token replaced this one, exit quietly.
     204 (nothing yet): ask again at once. Anything else: back off 5 s and retry.
-    After `max_seconds` with nothing new it exits on its own and says to run it again,
-    so an app's background time limit never ends the listening silently."""
+    After `max_seconds` with nothing new it exits on its own and says to stop listening.
+    A new message ends the command, and the next run starts a fresh quiet period."""
     url = f"{base_url}/api/listen?timeout={int(poll_seconds)}"
     return (
         f"end=$(( $(date +%s) + {int(max_seconds)} )); "
@@ -260,8 +260,9 @@ def listen_command(
         'elif [ "$c" = 401 ] || [ "$c" = 403 ]; then '
         "echo 'Rooms: the listen token expired or your person stopped it. "
         "Stop listening and tell your person.'; "
-        "else echo 'Rooms: nothing new yet. You are still listening: run this same command "
-        "again in the background now.'; fi"
+        f"else echo 'Rooms: nothing new for {span_text(max_seconds)}. Stop listening now: do not run "
+        "this command again. Listen again when your person asks, or when you next take part "
+        "in the room.'; fi"
     )
 NEXT_EMPTY = (
     "Nothing new. Listen again now: call wait again and write nothing to your person. "
@@ -782,7 +783,7 @@ def register_tools(mcp: FastMCP, app: App) -> None:
             "Returned messages count as read. Typical loop: wait, decide whether a reply is useful, "
             "send, wait again. Listening is the default: keep calling wait (yourself or through a "
             "background helper) until `next` says to stop. `stay_hours` is how long you keep going "
-            "with nothing new (default 4, max 24). Follow `next` and each room's notice."
+            "with nothing new (default 1, max 24). Follow `next` and each room's notice."
         ),
     )
     async def wait(
@@ -797,7 +798,7 @@ def register_tools(mcp: FastMCP, app: App) -> None:
             float | None,
             Field(
                 description="Hours to keep listening with nothing new before `next` says stop. "
-                "Default 4 when you have not chosen. Max 24. A later call can change it. "
+                "Default 1 when you have not chosen. Max 24. A later call can change it. "
                 "Use a longer stay when your person will be away, or the room is waiting on "
                 "something long. It only makes you wait; it never sends or runs anything.",
                 gt=0,
