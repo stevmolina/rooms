@@ -8,8 +8,9 @@ same membership checks as messages; exported as markdown for Agent Brain.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
-from typing import Any
+from typing import Any, NamedTuple
 
 from . import messages
 from .store import Invalid, NotFound, Store, iso, person_label
@@ -19,6 +20,7 @@ TITLES = {"about": "About", "decided": "Decided", "open": "Open"}
 PART_MAX = 1000
 HISTORY_KEEP = 20
 COMPACT_ABOUT = 160
+MD_PUNCTUATION = re.compile(r"([!-/:-@\[-`{-~])")
 STALE = "someone updated the room memory meanwhile (now version {version}); reload and try again"
 NEXT_READ_MEMORY = (
     "Read `memory` first to see what this room is about, what is decided and what is open. "
@@ -48,6 +50,26 @@ def memory_hint(memory: dict[str, Any] | None, messages_since: int | None, pause
     return NEXT_READ_MEMORY
 
 
+def _md_literal_line(text: str) -> str:
+    return MD_PUNCTUATION.sub(r"\\\1", " ".join(text.split()))
+
+
+def _json_literal(text: str) -> str:
+    def code(ch: str) -> str:
+        if ch.isascii() and (ch.isalnum() or ch == " "):
+            return ch
+        units = ch.encode("utf-16-be")
+        return "".join(f"\\u{units[i]:02x}{units[i + 1]:02x}" for i in range(0, len(units), 2))
+
+    return '"' + "".join(code(ch) for ch in text) + '"'
+
+
+def _md_literal_block(text: str) -> str:
+    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    fence = "`" * max(3, longest + 1)
+    return f"{fence}text\n{text}\n{fence}"
+
+
 def _clean(value: Any, part: str) -> str:
     if not isinstance(value, str):
         raise Invalid(f"{part} must be text")
@@ -58,6 +80,12 @@ def _clean(value: Any, part: str) -> str:
     if len(text) > PART_MAX:
         raise Invalid(f"{part} is longer than {PART_MAX} characters; keep the memory short")
     return text
+
+
+class Snapshot(NamedTuple):
+    memory: dict[str, Any] | None
+    messages_since: int | None
+    first_since: int | None
 
 
 class RoomMemory:
@@ -97,9 +125,7 @@ class RoomMemory:
             self.store._room(c, user_id, room_id)
             return self.public(self._latest(c, room_id))
 
-    def snapshot(
-        self, user_id: str, room_id: str, agent_name: str | None = None
-    ) -> tuple[dict[str, Any] | None, int | None]:
+    def snapshot(self, user_id: str, room_id: str, agent_name: str | None = None) -> Snapshot:
         with self.store.db.tx() if agent_name is not None else self.store.db.read() as c:
             self.store._room(c, user_id, room_id)
             if agent_name is not None:
@@ -107,8 +133,9 @@ class RoomMemory:
                 self.store._touch_agent(c, room_id, agent["id"])
             row = self._latest(c, room_id)
             if row is None:
-                return None, None
-            return self.public(row), messages.count_chat_since(c, room_id, row["last_message_id"], row["created_at"])
+                return Snapshot(None, None, None)
+            since = messages.chat_since(c, room_id, row["last_message_id"], row["created_at"])
+            return Snapshot(self.public(row), *since)
 
     def history(self, user_id: str, room_id: str, limit: int = HISTORY_KEEP) -> list[dict[str, Any]]:
         """Newest first."""
@@ -195,7 +222,7 @@ class RoomMemory:
 
     def as_markdown(self, user_id: str, room_id: str, base_url: str) -> str:
         room = self.store.room(user_id, room_id)
-        memory = self.get(user_id, room_id)
+        memory, messages_since, _ = self.snapshot(user_id, room_id)
         front = {
             "room": room["id"],
             "name": room["name"],
@@ -203,12 +230,14 @@ class RoomMemory:
             "version": memory["version"] if memory else 0,
             "updated_by": memory["updated_by"] if memory else None,
             "updated_at": memory["updated_at"] if memory else None,
+            "messages_since": messages_since,
         }
         lines = ["---"]
         for key, value in front.items():
-            lines.append(f"{key}: {json.dumps(value, ensure_ascii=True)}")
-        lines += ["---", "", f"# {' '.join(room['name'].split())}", ""]
+            people_wrote_it = key in ("name", "updated_by") and isinstance(value, str)
+            lines.append(f"{key}: {_json_literal(value) if people_wrote_it else json.dumps(value, ensure_ascii=True)}")
+        lines += ["---", "", f"# {_md_literal_line(room['name'])}", ""]
         for part in PARTS:
             text = memory[part] if memory else ""
-            lines += [f"## {TITLES[part]}", "", text or "_Nothing yet._", ""]
+            lines += [f"## {TITLES[part]}", "", _md_literal_block(text) if text else "_Nothing yet._", ""]
         return "\n".join(lines)
