@@ -37,7 +37,7 @@ class Notifier:
         self.wakeups = 0  # waiter events set, for tests and metrics
 
     def bump(self, room_id: str) -> None:
-        """A message was posted in `room_id`. Wake only that room's waiters."""
+        """Room activity changed. Wake only that room's waiters."""
         for event in self._waiters.pop(room_id, ()):
             if not event.is_set():
                 event.set()

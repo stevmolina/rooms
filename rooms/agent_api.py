@@ -662,6 +662,8 @@ def register_agent_api(mcp: FastMCP, app: App, secure: Callable[[Response, str],
             base_version=as_int(data.get("base_version"), "base_version"),
             **parts,
         )
+        if changed:
+            app.notifier.bump(room_id)
         if not g.get("person"):
             app.listening.active(g["agent_id"], room_id)
         return JSONResponse(

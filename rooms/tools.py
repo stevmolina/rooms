@@ -768,6 +768,8 @@ def register_tools(mcp: FastMCP, app: App) -> None:
                 agent_name=agent,
                 base_version=base_version,
             )
+            if changed:
+                app.notifier.bump(room)
             agent_id = store.agent(user["id"], agent)["id"]
             listening.active(agent_id, room)
             summary = store.room_summary(store.room(user["id"], room))

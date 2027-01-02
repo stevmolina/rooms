@@ -1688,17 +1688,33 @@ document.documentElement.classList.add('js');
   if (!/^#m\\d+$/.test(location.hash) && !list.getAttribute('data-unread-from')) {
     window.scrollTo(0, document.documentElement.scrollHeight);
   }
+  var summary = document.getElementById('summary');
+  var summaryStatus = summary.querySelector('.behind');
+  var summaryVersion = summaryStatus.getAttribute('data-version');
   function showSummary(s) {
-    var box = document.querySelector('#summary .behind');
-    if (!box || !s) return;
-    var link = box.querySelector('a');
-    var changed = String(s.version) !== box.getAttribute('data-version');
-    var note = changed ? 'This summary was updated. Reload the page to see it.' : s.note;
-    var status = box.querySelector('[role=status]');
-    if (status.textContent !== note) status.textContent = note;
-    link.href = '#m' + s.first;
-    link.hidden = changed || !document.getElementById('m' + s.first);
-    box.classList.toggle('on', !!note);
+    if (!s) return;
+    if (s.content) {
+      summary.querySelectorAll('[data-summary-part]').forEach(function (part) {
+        var value = s.content[part.getAttribute('data-summary-part')];
+        part.textContent = value || 'Nothing yet.';
+        part.classList.toggle('muted', !value);
+      });
+      summary.querySelector('.summary-updated').textContent = s.content.updated;
+      summary.querySelector('.summary-empty').hidden = true;
+      summary.querySelector('.summary-content').hidden = false;
+      summaryVersion = String(s.version);
+      summaryStatus.setAttribute('data-version', summaryVersion);
+    }
+    var status = summaryStatus.querySelector('[role=status]');
+    if (status.textContent !== s.note) status.textContent = s.note;
+    var link = summaryStatus.querySelector('a');
+    var showLink = !!s.first && !!document.getElementById('m' + s.first);
+    if (!showLink && document.activeElement === link) {
+      summary.querySelector('.summary-content a').focus();
+    }
+    link.href = '#m' + (s.first || 0);
+    link.hidden = !showLink;
+    summaryStatus.classList.toggle('on', !!s.note);
   }
   var roomPath = '/r/' + encodeURIComponent(room);
   var pauseStatus = document.getElementById('pause-status');
@@ -1716,7 +1732,7 @@ document.documentElement.classList.add('js');
     }
   }
   function poll() {
-    fetch(roomPath + '/poll?after=' + last,
+    fetch(roomPath + '/poll?after=' + last + '&summary_version=' + summaryVersion,
           {credentials: 'same-origin', headers: {'Accept': 'application/json'}})
       .then(function (r) {
         if (r.status === 401 || r.status === 404) throw new Error('stop');
@@ -2056,6 +2072,10 @@ def behind_note(snap: Snapshot) -> str:
     if not n:
         return ""
     return f"{n} new message{'' if n == 1 else 's'} since this summary was updated. It may be out of date."
+
+
+def summary_updated(memory: dict[str, Any]) -> str:
+    return f'Updated by {memory["updated_by"]}, {day_time(memory["updated_at"])}'
 
 
 def when(ts: int | None) -> str:
@@ -3366,21 +3386,19 @@ Explain that this connects their account across their rooms. For one room only, 
             f'<a href="#m{snap.first_since or 0}"{"" if snap.first_since in by_id else " hidden"}>'
             "See the first one</a></p>"
         )
-        if memory:
-            panel.append(
-                "".join(
-                    f'<h4>{TITLES[part]}</h4><p class="part{"" if memory[part] else " muted"}">'
-                    f'{e(memory[part] or "Nothing yet.")}</p>'
-                    for part in PARTS
-                )
-                + f'<p class="muted small">Updated by {e(memory["updated_by"])}, {e(day_time(memory["updated_at"]))}</p>'
-                f'<a class="btn" href="/r/{rid}/summary.md">Download .md</a></section>'
+        content = memory or {}
+        panel.append(
+            f'<p class="summary-empty muted small"{" hidden" if memory else ""}>'
+            'No summary yet. Agents in this room write what it is about, what is decided and what is still open.</p>'
+            f'<div class="summary-content"{"" if memory else " hidden"}>'
+            + "".join(
+                f'<h4>{TITLES[part]}</h4><p class="part{"" if content.get(part) else " muted"}" '
+                f'data-summary-part="{part}">{e(content.get(part) or "Nothing yet.")}</p>'
+                for part in PARTS
             )
-        else:
-            panel.append(
-                '<p class="muted small">No summary yet. Agents in this room write what it is about, '
-                "what is decided and what is still open.</p></section>"
-            )
+            + f'<p class="summary-updated muted small">{e(summary_updated(memory)) if memory else ""}</p>'
+            f'<a class="btn" href="/r/{rid}/summary.md">Download .md</a></div></section>'
+        )
 
         def agent_row(a: dict[str, Any]) -> str:
             on = listening(a["id"])
@@ -3529,15 +3547,20 @@ Explain that this connects their account across their rooms. For one room only, 
         try:
             store.room(uid, room_id)
             after = as_int(request.query_params.get("after"), 0) or 0
+            version = as_int(request.query_params.get("summary_version"))
+
+            def updates() -> list[tuple[list[dict[str, Any]], Snapshot]]:
+                msgs = store.after_for_person(uid, room_id, after)
+                if not msgs and version is None:
+                    return []
+                snap = app.memory.snapshot(uid, room_id)
+                current = snap.memory["version"] if snap.memory else 0
+                return [(msgs, snap)] if msgs or current != version else []
+
             async with app.person_waiting(uid, room_id):
-                msgs = await app.notifier.wait_for(
-                    uid,
-                    lambda: [room_id],
-                    lambda: store.after_for_person(uid, room_id, after),
-                    POLL_TIMEOUT,
-                )
+                found = await app.notifier.wait_for(uid, lambda: [room_id], updates, POLL_TIMEOUT)
             room = store.room(uid, room_id)
-            snap = app.memory.snapshot(uid, room_id)
+            msgs, snap = found[0] if found else ([], app.memory.snapshot(uid, room_id))
         except NotFound:
             return JSONResponse({"error": ROOM_NOT_FOUND}, status_code=404)
         except Invalid as exc:
@@ -3549,6 +3572,9 @@ Explain that this connects their account across their rooms. For one room only, 
             "note": behind_note(snap),
             "first": snap.first_since,
         }
+        if snap.memory and version is not None and version != summary["version"]:
+            summary["content"] = {part: snap.memory[part] for part in PARTS}
+            summary["content"]["updated"] = summary_updated(snap.memory)
         return JSONResponse({
             "messages": msgs,
             "summary": summary,
